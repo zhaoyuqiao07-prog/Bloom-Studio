@@ -42,6 +42,15 @@ function QrCameraRig({ extent, cameraRequest, zoomRequest, spin, onOrbitStart }:
     if (lastReq.current === cameraRequest.nonce) return;
     lastReq.current = cameraRequest.nonce;
     const cam = camera as THREE.OrthographicCamera;
+    const controls = controlsRef.current;
+    // Flush any residual damping inertia from a prior 3D orbit BEFORE setting
+    // the requested pose, so Top snaps exactly upright and stays upright.
+    if (controls) {
+      const damping = controls.enableDamping;
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = damping;
+    }
     if (cameraRequest.mode === 'top') {
       cam.position.set(0, 20, 0.012);
       cam.zoom = fitRef.current;
@@ -53,7 +62,6 @@ function QrCameraRig({ extent, cameraRequest, zoomRequest, spin, onOrbitStart }:
     cam.up.set(0, 1, 0);
     cam.lookAt(target);
     cam.updateProjectionMatrix();
-    const controls = controlsRef.current;
     if (controls) {
       controls.target.copy(target);
       controls.update();

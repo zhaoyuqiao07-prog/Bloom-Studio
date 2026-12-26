@@ -210,6 +210,14 @@ function decodePng(png) {
   const data = new Uint8ClampedArray(png.data.buffer, png.data.byteOffset, png.data.length);
   return jsQR(data, png.width, png.height, { inversionAttempts: 'attemptBoth' })?.data ?? null;
 }
+async function decodeUntil(cdp, selector, expected, attempts = 6) {
+  for (let i = 0; i < attempts; i++) {
+    const got = decodePng(await cdp.screenshotElement(selector));
+    if (got) return got;
+    await sleep(450);
+  }
+  return null;
+}
 function pngDiffRatio(a, b) {
   if (a.width !== b.width || a.height !== b.height) return 1;
   let changed = 0;
@@ -307,9 +315,14 @@ async function main() {
     await cdp.evaluate(`document.querySelector('.scan-frame').scrollIntoView({ block: 'center' })`);
     await cdp.waitFor(`(() => { const el = document.querySelector('.scan-visual'); return el && parseFloat(getComputedStyle(el).opacity) > 0.99; })()`, 15000, 'scan visual revealed');
     await sleep(700);
-    const homeQr = decodePng(await cdp.screenshotElement('.qr-pixel-preview'));
+    const homeQr = await decodeUntil(cdp, '.qr-pixel-preview', `${base}/#/studio`);
     assert(homeQr === `${base}/#/studio`, `homepage QR should decode to hash studio URL, got ${homeQr}`);
     console.log('✓ Homepage SCAN TO BLOOM QR decodes:', homeQr);
+
+    // The broken "See how it works" hero button must be removed (no #how anchor in hero).
+    const heroHow = await cdp.evaluate(`document.querySelectorAll('.hero-actions a[href="#how"]').length`);
+    assert(heroHow === 0, 'hero should not contain the removed #how button');
+    console.log('✓ Homepage hero has no broken "See how it works" button');
 
     // 2. Studio loads with 35 species and starter bouquet.
     await cdp.send('Page.navigate', { url: `${base}/#/studio` });
@@ -381,6 +394,22 @@ async function main() {
     decoded = decodePng(await cdp.screenshotElement('.result-viewport'));
     assert(decoded === shareUrl, `Top View after 3D orbit should decode, got ${decoded}`);
     console.log('✓ 3D orbit → Top View still decodes via jsQR');
+
+    // 4b. Mobile 390x844 result page: long token must not blow out the layout;
+    //     the QR viewport must fit the screen and remain scannable.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await sleep(1200);
+    const mobileResult = await cdp.evaluate(`(() => {
+      const vp = document.querySelector('.result-viewport').getBoundingClientRect();
+      return { vpWidth: vp.width, innerWidth: window.innerWidth, overflow: document.documentElement.scrollWidth - window.innerWidth };
+    })()`);
+    assert(mobileResult.vpWidth <= mobileResult.innerWidth, `mobile QR viewport must fit screen, got ${mobileResult.vpWidth}px > ${mobileResult.innerWidth}px`);
+    assert(mobileResult.overflow <= 1, `mobile result horizontal overflow = ${mobileResult.overflow}px`);
+    const mobileDecoded = await decodeUntil(cdp, '.result-viewport', shareUrl);
+    assert(mobileDecoded === shareUrl, `mobile Top View QR should decode, got ${mobileDecoded}`);
+    console.log('✓ Mobile 390×844 result QR viewport fits screen and decodes via jsQR');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+    await sleep(400);
 
     // 5. Open the decoded URL (simulating a phone scan) → gift page reconstructs original bouquet.
     await cdp.click(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === '中文')`);

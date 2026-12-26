@@ -86,9 +86,6 @@ export function HomePage() {
                 {t('home.ctaPrimary')}
                 <PixelIcon name="arrowRight" size={16} />
               </Link>
-              <a href="#how" className="pixel-btn pixel-btn-glass pixel-btn-lg">
-                {t('home.ctaSecondary')}
-              </a>
             </motion.div>
             <motion.div
               className="hero-stats"

@@ -301,6 +301,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
   padding: 20px;
   border-radius: 26px;
   background: rgba(255, 253, 249, 0.62);
@@ -1075,7 +1076,7 @@ html[lang='zh-CN'] .gift-hero h1 {
 
   .result-layout,
   .gift-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
 
@@ -1094,6 +1095,10 @@ html[lang='zh-CN'] .gift-hero h1 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
+  }
+
+  .result-side > * {
+    min-width: 0;
   }
 
   .result-head,
@@ -1180,6 +1185,7 @@ html[lang='zh-CN'] .gift-hero h1 {
 
   .result-side {
     display: flex;
+    align-items: stretch;
     padding: 15px;
     gap: 10px;
   }
@@ -1215,6 +1221,7 @@ html[lang='zh-CN'] .gift-hero h1 {
 
   .gift-side {
     display: flex;
+    align-items: stretch;
     gap: 11px;
   }
 
