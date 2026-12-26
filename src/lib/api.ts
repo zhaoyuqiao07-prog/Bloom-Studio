@@ -5,6 +5,12 @@ import type {
   GenerateMessageResponse,
   SavedBouquet,
 } from './types';
+import { STATIC_MODE, decodeBouquetToken, encodeBouquetToken } from './selfContained';
+import { composeLocalMessage } from './localMessages';
+
+function staticOrigin(): string {
+  return typeof window !== 'undefined' ? window.location.origin : 'https://bloom-studio.local';
+}
 
 export class ApiError extends Error {
   status: number;
@@ -42,6 +48,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export function createBouquet(payload: CreateBouquetPayload): Promise<CreateBouquetResponse> {
+  if (STATIC_MODE) {
+    const token = encodeBouquetToken(payload);
+    const bouquet = decodeBouquetToken(token, staticOrigin());
+    if (!bouquet) return Promise.reject(new ApiError('Unable to encode bouquet', 400));
+    return Promise.resolve({ bouquet });
+  }
   return request<CreateBouquetResponse>('/api/bouquets', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -49,11 +61,19 @@ export function createBouquet(payload: CreateBouquetPayload): Promise<CreateBouq
 }
 
 export async function fetchBouquet(id: string): Promise<SavedBouquet> {
+  if (STATIC_MODE) {
+    const bouquet = decodeBouquetToken(id, staticOrigin());
+    if (!bouquet) throw new ApiError('Bouquet not found', 404);
+    return bouquet;
+  }
   const data = await request<{ bouquet: SavedBouquet }>(`/api/bouquets/${encodeURIComponent(id)}`);
   return data.bouquet;
 }
 
 export function generateMessageApi(payload: GenerateMessagePayload): Promise<GenerateMessageResponse> {
+  if (STATIC_MODE) {
+    return Promise.resolve({ message: composeLocalMessage(payload), provider: 'local' });
+  }
   return request<GenerateMessageResponse>('/api/messages/generate', {
     method: 'POST',
     body: JSON.stringify(payload),

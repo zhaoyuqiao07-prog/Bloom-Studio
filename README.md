@@ -19,11 +19,22 @@ npm run build
 npm start                # Express serves dist/ and /api on port 8787
 ```
 
+### Static single-file deployment (Netlify)
+
+Netlify serves static files only, so it cannot run the Express `/api`. `npm run build:static` produces a single self-contained `outputs/bloom-studio-netlify.html` (about 1.9 MB, all JS/CSS/fonts/favicon inlined) that needs no backend:
+
+```bash
+npm run build:static     # writes outputs/bloom-studio-netlify.html
+```
+
+Upload `outputs/bloom-studio-netlify.html` to Netlify (drag-and-drop or as a publish directory containing only that file). In static mode the app uses hash routing (`#/`, `#/studio`, `#/result/:token`, `#/gift/:token`), so no server rewrite rules are needed. `src/lib/selfContained.ts` packs the entire bouquet (species, colours, positions, rotation, scale, depth, wrapping, ribbon, blooms-in-front flag, message, language, occasion, provider, timestamp) into a compact base64url token embedded directly in the share URL and QR code. Scanning the QR opens `#/gift/:token`, and the client decodes the token to rebuild the exact original 3D bouquet with zero API calls. Message generation uses the same offline inspiration templates as the server fallback.
+
 Tests:
 
 ```bash
 npm test                 # Vitest: species, QR decode, voxel top-view decode, validation, 3D rebuild, real API process
 npm run test:e2e         # real headless Chrome (CDP) end-to-end, including jsQR decoding of rendered screenshots
+npm run test:e2e:static  # full chain against the single static HTML (no /api), including jsQR + 3D gift rebuild
                          # requires local Chrome (override with CHROME_PATH)
 ```
 
@@ -105,7 +116,7 @@ src/
   data/options.ts        sizes, paper, ribbon, occasions, tones, starter bouquet
   hooks/useBouquetStudio.ts  editing state, history stack, draft persistence
   i18n/                  bilingual dictionary and context
-  lib/                   pixel / qr / voxel / bouquet3d / api / sprites / types
+  lib/                   pixel / qr / voxel / bouquet3d / api / sprites / types / selfContained / localMessages
   pages/                 Home / Studio / Result / Gift
   styles/                global + home + studio + pages
 server/
@@ -114,14 +125,17 @@ server/
   validate.ts            request validation
   store.ts               LocalJsonStore / SupabaseStore
   messages.ts            DeepSeek proxy and offline fallback
+vite.static.config.ts    single-file HTML build with all assets inlined
+outputs/                 bloom-studio-netlify.html (ready to upload)
 tests/unit/              unit tests and real-server API tests
-tests/e2e/run-e2e.mjs    zero-Playwright CDP end-to-end suite with real jsQR screenshot decoding
+tests/e2e/run-e2e.mjs         zero-Playwright CDP end-to-end suite (full backend)
+tests/e2e/run-static-e2e.mjs  zero-Playwright CDP suite against the static single HTML
 supabase/schema.sql      Supabase schema
 ```
 
 ## Verification Status and Known Boundaries
 
-- **Automated checks passing (52 Vitest tests + full E2E)**: 35 species rendering and unique colour variants, bilingual key and placeholder consistency, QR matrix `encode -> jsQR decode` round-trip, voxel base coverage and ideal top-view `jsQR` decode, 3D bouquet rebuild reflecting the original design, draft sanitisation and coordinate clamping / 60-flower cap, LAN IP filtering, real Express process save / load / validate / message fallback. In real headless Chrome:
+- **Automated checks passing (55 Vitest tests + full E2E + static single-file E2E)**: 35 species rendering and unique colour variants, bilingual key and placeholder consistency, QR matrix `encode -> jsQR decode` round-trip, voxel base coverage and ideal top-view `jsQR` decode, 3D bouquet rebuild reflecting the original design, draft sanitisation and coordinate clamping / 60-flower cap, LAN IP filtering, real Express process save / load / validate / message fallback. In real headless Chrome:
   - library click-to-add and auto-select, real mouse drag on canvas, keyboard nudge, scale / rotation / depth sliders, front-to-back layering, duplicate, delete, undo / redo, canvas click selection, live size / paper / ribbon previews, blooms-in-front toggle, offline AI message generation with provider badge;
   - save message -> Top View 3D render screenshot `jsQR` decode -> 3D orbit back to Top decode -> flat QR fallback decode;
   - Chinese public gift page restoring the original message, flowers and edited size / paper / ribbon;
@@ -130,7 +144,8 @@ supabase/schema.sql      Supabase schema
   - homepage SCAN TO BLOOM pixel QR (`QrPixelPreview`) decoded from a real browser screenshot to `/studio`;
   - zero uncaught exceptions / invalid SVG attribute errors across all routes (E2E collects `Runtime.exceptionThrown` and `Log.entryAdded` and asserts empty);
   - robustness edges: corrupt `localStorage` draft falls back to the starter bouquet, invalid `?flower=` deep links are ignored and cleaned, empty bouquet disables the finish button with a bilingual hint;
-  - LAN phone scanning: `/api/network` returns the physical LAN IPv4 and the result page's phone fallback QR decodes to `http://<lan-ip>:<port>/gift/:id`.
+  - LAN phone scanning: `/api/network` returns the physical LAN IPv4 and the result page's phone fallback QR decodes to `http://<lan-ip>:<port>/gift/:id`;
+  - static single-file HTML (`npm run test:e2e:static`): homepage `#/studio` QR decode, studio edits, offline AI message, self-contained token save, Top View 3D voxel QR and flat QR `jsQR` decode to the `#/gift/:token` URL, 3D orbit back to Top decode, gift page reconstructing the exact Chinese message / size / paper / ribbon / flower list from the token, mobile 390x844 3D touch-orbit, EN / 中文 switching, zero `/api` requests and zero runtime errors.
 - `package-lock.json` is committed (lockfileVersion 3, 349 packages, no symlinks or temp paths); `npm ci --dry-run` verifies it matches `package.json`. `vite.config.ts` sets `emptyOutDir: false` so builds overwrite in place.
 - **DeepSeek live calls** require a real `DEEPSEEK_API_KEY`; **Supabase live read/write** requires a real project and schema. Both have been tested via their offline / local fallbacks.
 - Cross-device phone-camera scanning of the 3D QR and real-device touch gestures are still recommended for on-device acceptance; simulated mobile viewport layouts pass automated tests.

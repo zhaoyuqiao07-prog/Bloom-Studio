@@ -12,13 +12,17 @@ import { QrPixelPreview } from '../components/QrPixelPreview';
 import { createStarterDesign } from '../data/options';
 import { FLOWER_MAP } from '../data/flowers';
 import { defaultColorId } from '../data/flowers';
+import { STATIC_MODE } from '../lib/selfContained';
 
 const GALLERY_IDS = ['rose', 'peony', 'tulip', 'sunflower', 'hydrangea', 'dahlia', 'orchid', 'delphinium', 'anemone', 'babysbreath', 'eucalyptus', 'fern'];
 
 export function HomePage() {
   const { t, tx, lang } = useI18n();
   const starter = useMemo(() => createStarterDesign(), []);
-  const qrPayload = useMemo(() => `${window.location.origin}/studio`, []);
+  const qrPayload = useMemo(
+    () => (STATIC_MODE ? `${window.location.origin}/#/studio` : `${window.location.origin}/studio`),
+    [],
+  );
 
   const features: { icon: IconName; title: string; desc: string; tone: string }[] = [
     { icon: 'flower', title: t('home.feature1Title'), desc: t('home.feature1Desc'), tone: 'blush' },

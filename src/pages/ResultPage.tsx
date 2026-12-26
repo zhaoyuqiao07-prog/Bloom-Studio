@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import type { SavedBouquet } from '../lib/types';
 import { ApiError, fetchBouquet } from '../lib/api';
+import { STATIC_MODE } from '../lib/selfContained';
 import { generateQrMatrix, makeFlatQrDataUrl, validateQrMatrix } from '../lib/qr';
 import { useI18n } from '../i18n/I18nContext';
 import { useToast } from '../components/Toast';
@@ -93,7 +94,7 @@ export function ResultPage() {
     let alive = true;
     setLanGiftUrl('');
     setLanFlatQr('');
-    if (!bouquet || !/localhost|127\.0\.0\.1|0\.0\.0\.0/.test(bouquet.share_url)) return;
+    if (STATIC_MODE || !bouquet || !/localhost|127\.0\.0\.1|0\.0\.0\.0/.test(bouquet.share_url)) return;
     (async () => {
       try {
         const res = await fetch('/api/network');
@@ -201,7 +202,7 @@ export function ResultPage() {
     );
   }
 
-  const localUrl = /localhost|127\.0\.0\.1|0\.0\.0\.0/.test(bouquet.share_url);
+  const localUrl = !STATIC_MODE && /localhost|127\.0\.0\.1|0\.0\.0\.0/.test(bouquet.share_url);
   const modeLabel = cameraMode === 'top' ? t('result.scanBadge') : cameraMode === '3d' ? t('result.freeBadge') : `${t('studio.view.side')} · ${t('result.freeBadge')}`;
 
   return (

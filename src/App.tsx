@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
+import { STATIC_MODE } from './lib/selfContained';
 import { I18nProvider, useI18n } from './i18n/I18nContext';
 import { ToastProvider } from './components/Toast';
 import { PixelIcon } from './components/PixelIcon';
@@ -44,11 +45,13 @@ function NotFoundPage() {
   );
 }
 
+const Router = STATIC_MODE ? HashRouter : BrowserRouter;
+
 export default function App() {
   return (
     <I18nProvider>
       <ToastProvider>
-        <BrowserRouter>
+        <Router>
           <ScrollManager />
           <Routes>
             <Route path="/" element={<HomePage />} />
@@ -57,7 +60,7 @@ export default function App() {
             <Route path="/gift/:id" element={<GiftPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
-        </BrowserRouter>
+        </Router>
       </ToastProvider>
     </I18nProvider>
   );

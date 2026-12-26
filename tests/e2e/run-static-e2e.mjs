@@ -1,0 +1,436 @@
+/**
+ * BLOOM STUDIO static single-file HTML end-to-end test (real Chrome via CDP + real jsQR).
+ *
+ * Serves ONLY outputs/bloom-studio-netlify.html (no backend, no /api routes) and
+ * exercises the complete self-contained chain:
+ *   studio edit → AI offline message → save (token) → Top View QR decode →
+ *   gift URL → 3D spherical flower reconstruction → EN / 中文 → mobile.
+ */
+import { spawn, execSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PNG } from 'pngjs';
+import jsQR from 'jsqr';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const HTML_FILE = path.join(ROOT, 'outputs/bloom-studio-netlify.html');
+process.env.NO_PROXY = '127.0.0.1,localhost';
+process.env.no_proxy = '127.0.0.1,localhost';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function assert(cond, message) {
+  if (!cond) throw new Error(`Assertion failed: ${message}`);
+}
+
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function findChrome() {
+  if (process.env.CHROME_PATH && fs.existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
+  const candidates = [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  ];
+  for (const p of candidates) if (fs.existsSync(p)) return p;
+  for (const cmd of ['google-chrome', 'chromium', 'chromium-browser']) {
+    try {
+      const p = execSync(`which ${cmd}`, { encoding: 'utf8' }).trim();
+      if (p) return p;
+    } catch {
+      /* keep looking */
+    }
+  }
+  throw new Error('Chrome / Chromium not found. Set CHROME_PATH.');
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.id = 0;
+    this.pending = new Map();
+    this.pageErrors = [];
+    this.apiRequests = [];
+    this.ready = new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString('utf8'));
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject, timer } = this.pending.get(msg.id);
+        clearTimeout(timer);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        this.pageErrors.push(msg.params?.exceptionDetails?.exception?.description || msg.params?.exceptionDetails?.text || 'exception');
+      } else if (msg.method === 'Log.entryAdded' && msg.params?.entry?.level === 'error') {
+        const text = msg.params.entry.text || '';
+        if (/attribute|negative|not valid|invalid value/i.test(text)) this.pageErrors.push(text);
+      } else if (msg.method === 'Network.requestWillBeSent') {
+        const url = msg.params?.request?.url || '';
+        if (url.includes('/api/')) this.apiRequests.push(url);
+      }
+    });
+  }
+  async send(method, params = {}) {
+    await this.ready;
+    const id = ++this.id;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error(`CDP timeout: ${method}`));
+        }
+      }, 60000);
+      timer.unref();
+      this.pending.set(id, { resolve, reject, timer });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async evaluate(expression) {
+    const res = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (res.exceptionDetails) {
+      const detail = res.exceptionDetails.exception?.description || res.exceptionDetails.text;
+      throw new Error(`Page evaluation error: ${detail}`);
+    }
+    return res.result?.value;
+  }
+  async waitFor(expression, timeoutMs = 40000, label = expression) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      try {
+        if (await this.evaluate(expression)) return true;
+      } catch {
+        /* navigation in progress */
+      }
+      await sleep(300);
+    }
+    throw new Error(`Timed out waiting for: ${label}`);
+  }
+  async click(expression) {
+    const ok = await this.evaluate(`(() => { const el = ${expression}; if (!el) return false; el.click(); return true; })()`);
+    if (!ok) throw new Error(`Element not found for click: ${expression}`);
+  }
+  async clickElement(selector) {
+    const rect = await this.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+    if (!rect) throw new Error(`Element not found for click: ${selector}`);
+    const cx = Math.round(rect.x + rect.w / 2);
+    const cy = Math.round(rect.y + rect.h * 0.32);
+    const sendMouse = (type, x, y, extra = {}) => this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...extra });
+    await sendMouse('mouseMoved', cx, cy);
+    await sendMouse('mousePressed', cx, cy, { buttons: 1, clickCount: 1 });
+    await sendMouse('mouseReleased', cx, cy, { buttons: 0, clickCount: 1 });
+  }
+  async dragCanvas(selector, dx, dy) {
+    const rect = await this.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+    const cx = Math.round(rect.x + rect.w / 2);
+    const cy = Math.round(rect.y + rect.h / 2);
+    const sendMouse = (type, x, y, extra = {}) => this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...extra });
+    await sendMouse('mouseMoved', cx, cy);
+    await sendMouse('mousePressed', cx, cy, { buttons: 1, clickCount: 1 });
+    await sendMouse('mouseMoved', cx + dx * 0.5, cy + dy * 0.5, { buttons: 1 });
+    await sleep(80);
+    await sendMouse('mouseMoved', cx + dx, cy + dy, { buttons: 1 });
+    await sendMouse('mouseReleased', cx + dx, cy + dy, { buttons: 0, clickCount: 1 });
+  }
+  async touchDragElement(expression, dx, dy) {
+    const rect = await this.evaluate(`(() => {
+      const list = document.querySelectorAll(${JSON.stringify(expression)});
+      const el = list[list.length - 1];
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left, y: r.top, w: r.width, h: r.height };
+    })()`);
+    if (!rect) throw new Error(`Element not found for touch drag: ${expression}`);
+    const cx = Math.round(rect.x + rect.w / 2);
+    const cy = Math.round(rect.y + rect.h * 0.32);
+    const touch = (type, x, y) =>
+      this.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1, radiusX: 6, radiusY: 6, force: 1 }],
+      });
+    await touch('touchStart', cx, cy);
+    await touch('touchMove', Math.round(cx + dx * 0.5), Math.round(cy + dy * 0.5));
+    await sleep(60);
+    await touch('touchMove', cx + dx, cy + dy);
+    await sleep(60);
+    await touch('touchEnd', cx + dx, cy + dy);
+  }
+  async screenshotElement(selector) {
+    const rect = await this.evaluate(
+      `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.max(0, r.x), y: Math.max(0, r.y), width: r.width, height: r.height, dpr: window.devicePixelRatio || 1 }; })()`,
+    );
+    if (!rect || rect.width < 50 || rect.height < 50) throw new Error(`Cannot screenshot missing element ${selector}`);
+    const res = await this.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    const full = PNG.sync.read(Buffer.from(res.data, 'base64'));
+    const sx = Math.round(rect.x * rect.dpr);
+    const sy = Math.round(rect.y * rect.dpr);
+    const sw = Math.round(rect.width * rect.dpr);
+    const sh = Math.round(rect.height * rect.dpr);
+    const out = new PNG({ width: sw, height: sh });
+    for (let y = 0; y < sh; y++) {
+      const srcY = Math.min(full.height - 1, sy + y);
+      for (let x = 0; x < sw; x++) {
+        const srcX = Math.min(full.width - 1, sx + x);
+        const si = (srcY * full.width + srcX) * 4;
+        const di = (y * sw + x) * 4;
+        out.data[di] = full.data[si];
+        out.data[di + 1] = full.data[si + 1];
+        out.data[di + 2] = full.data[si + 2];
+        out.data[di + 3] = 255;
+      }
+    }
+    return out;
+  }
+  close() {
+    try {
+      this.ws.close();
+    } catch {
+      /* noop */
+    }
+  }
+}
+
+function decodePng(png) {
+  const data = new Uint8ClampedArray(png.data.buffer, png.data.byteOffset, png.data.length);
+  return jsQR(data, png.width, png.height, { inversionAttempts: 'attemptBoth' })?.data ?? null;
+}
+function pngDiffRatio(a, b) {
+  if (a.width !== b.width || a.height !== b.height) return 1;
+  let changed = 0;
+  for (let i = 0; i < a.data.length; i += 4) {
+    const d = Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]);
+    if (d > 30) changed++;
+  }
+  return changed / (a.width * a.height);
+}
+
+async function main() {
+  if (!fs.existsSync(HTML_FILE)) throw new Error(`Missing ${HTML_FILE}; build static HTML first.`);
+  const html = fs.readFileSync(HTML_FILE);
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloom-static-e2e-'));
+
+  // Pure static server: no /api, no rewrites — exactly what Netlify serves.
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(html);
+  });
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+  console.log('▶ Serving single static HTML on', base, `(${(html.length / 1024 / 1024).toFixed(2)} MB)`);
+
+  let chrome;
+  let cdp;
+  const cleanup = async () => {
+    cdp?.close();
+    if (chrome && chrome.exitCode === null) chrome.kill('SIGKILL');
+    await new Promise((r) => server.close(r));
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  };
+
+  try {
+    const chromePath = findChrome();
+    chrome = spawn(
+      chromePath,
+      [
+        '--headless=new',
+        '--no-sandbox',
+        '--disable-dev-shm-usage',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--no-proxy-server',
+        '--disable-background-networking',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--window-size=1440,960',
+        '--remote-debugging-port=0',
+        `--user-data-dir=${path.join(tmpDir, 'chrome-profile')}`,
+        'about:blank',
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const wsBrowserUrl = await new Promise((resolve, reject) => {
+      let buf = '';
+      const timer = setTimeout(() => reject(new Error(`Chrome DevTools endpoint timeout: ${buf}`)), 30000);
+      chrome.stderr.on('data', (d) => {
+        buf += String(d);
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolve(m[1]);
+        }
+      });
+      chrome.once('exit', (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Chrome exited early (${code}): ${buf}`));
+      });
+    });
+    const cdpPort = wsBrowserUrl.match(/127\.0\.0\.1:(\d+)/)[1];
+    let pageTarget;
+    for (let i = 0; i < 40 && !pageTarget; i++) {
+      const list = await fetch(`http://127.0.0.1:${cdpPort}/json/list`).then((r) => r.json());
+      pageTarget = list.find((t) => t.type === 'page');
+      if (!pageTarget) await sleep(250);
+    }
+    cdp = new CdpClient(pageTarget.webSocketDebuggerUrl);
+    await cdp.ready;
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Log.enable');
+    await cdp.send('Network.enable');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+    console.log('✓ Headless Chrome connected');
+
+    // 1. Home page + hash router + scannable homepage QR.
+    await cdp.send('Page.navigate', { url: `${base}/` });
+    await cdp.waitFor(`!!document.querySelector('.qr-pixel-preview')`, 30000, 'homepage pixel QR');
+    await cdp.evaluate(`document.querySelector('.scan-frame').scrollIntoView({ block: 'center' })`);
+    await cdp.waitFor(`(() => { const el = document.querySelector('.scan-visual'); return el && parseFloat(getComputedStyle(el).opacity) > 0.99; })()`, 15000, 'scan visual revealed');
+    await sleep(700);
+    const homeQr = decodePng(await cdp.screenshotElement('.qr-pixel-preview'));
+    assert(homeQr === `${base}/#/studio`, `homepage QR should decode to hash studio URL, got ${homeQr}`);
+    console.log('✓ Homepage SCAN TO BLOOM QR decodes:', homeQr);
+
+    // 2. Studio loads with 35 species and starter bouquet.
+    await cdp.send('Page.navigate', { url: `${base}/#/studio` });
+    await cdp.waitFor(`document.querySelectorAll('.flower-card').length === 35`, 45000, '35 flower cards');
+    const stemCount = await cdp.evaluate(`document.querySelectorAll('.flower-anchor').length`);
+    assert(stemCount >= 7, `starter bouquet should have stems, got ${stemCount}`);
+    console.log(`✓ Studio has 35 species, starter bouquet has ${stemCount} flowers`);
+
+    // Edit: add a flower, change size / paper / ribbon / blooms-over-paper.
+    await cdp.click(`document.querySelectorAll('.flower-card-btn')[0]`);
+    await cdp.waitFor(`document.querySelectorAll('.flower-anchor').length === ${stemCount + 1}`, 10000, 'flower added');
+    await cdp.click(`document.querySelectorAll('.size-card')[2]`); // grand
+    await cdp.waitFor(`document.querySelectorAll('.size-card')[2].classList.contains('is-active')`, 8000, 'grand size');
+    await cdp.click(`document.querySelectorAll('.paper-option')[1]`); // ivory
+    await cdp.waitFor(`document.querySelectorAll('.paper-option')[1].classList.contains('is-active')`, 8000, 'ivory paper');
+    await cdp.click(`document.querySelectorAll('.ribbon-option')[1]`); // silk
+    await cdp.waitFor(`document.querySelectorAll('.ribbon-option')[1].classList.contains('is-active')`, 8000, 'silk ribbon');
+    await cdp.click(`document.querySelector('.layer-toggle')`);
+    await cdp.waitFor(`document.querySelector('.layer-toggle')?.getAttribute('aria-checked') === 'true'`, 8000, 'blooms-over-paper on');
+    console.log('✓ Studio edits applied (add flower, grand/ivory/silk, blooms-over-paper)');
+
+    // 3. Message modal: offline AI generation + custom Chinese message + save.
+    await cdp.click(`document.querySelector('.studio-finish-btn')`);
+    await cdp.waitFor(`!!document.querySelector('.message-modal textarea')`, 15000, 'message modal');
+    await cdp.click(`document.querySelectorAll('.message-tab')[1]`);
+    await cdp.waitFor(`!!document.querySelector('.generate-btn')`, 8000, 'generate button');
+    await cdp.click(`document.querySelector('.generate-btn')`);
+    await cdp.waitFor(`(document.querySelector('#bouquet-message')?.value || '').length > 0 && !!document.querySelector('.ai-provider-badge')`, 15000, 'offline AI message');
+    const aiProvider = await cdp.evaluate(`document.querySelector('.ai-provider-badge')?.className || ''`);
+    assert(aiProvider.includes('provider-local'), `offline AI should be local provider, got ${aiProvider}`);
+    console.log('✓ Offline AI message generator works without backend');
+
+    const customMessage = '静态单文件也能盛放：这一束花，只为你而开。';
+    await cdp.evaluate(`(() => {
+      const ta = document.querySelector('.message-modal textarea');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, ${JSON.stringify(customMessage)});
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await cdp.click(`document.querySelector('.modal-foot .pixel-btn-primary')`);
+    await cdp.waitFor(`location.hash.startsWith('#/result/') && !!document.querySelector('.result-canvas canvas')`, 45000, 'result page');
+    await cdp.waitFor(`(document.querySelector('.share-url')?.textContent || '').includes('#/gift/')`, 20000, 'hash share URL');
+    const shareUrl = await cdp.evaluate(`document.querySelector('.share-url').textContent.trim()`);
+    assert(shareUrl.startsWith(`${base}/#/gift/`), `share URL should be hash gift URL, got ${shareUrl}`);
+    const token = shareUrl.split('/').pop();
+    console.log('✓ Bouquet saved to self-contained token →', shareUrl);
+
+    // 4. Top View 3D sculpture QR decodes via jsQR to the exact share URL.
+    await cdp.waitFor(`document.querySelector('.view-badge')?.textContent.includes('SCAN') || document.querySelector('.view-badge')?.textContent.includes('扫码')`, 15000, 'scan badge');
+    await sleep(600);
+    let decoded = decodePng(await cdp.screenshotElement('.result-viewport'));
+    assert(decoded === shareUrl, `Top View 3D render should decode to share URL, got ${decoded}`);
+    console.log('✓ Top View 3D voxel sculpture decodes via jsQR:', decoded);
+
+    const flatSrc = await cdp.evaluate(`document.querySelector('.flat-qr-img')?.src || ''`);
+    assert(flatSrc.startsWith('data:image/png;base64,'), 'flat QR fallback is PNG');
+    const flatDecoded = decodePng(PNG.sync.read(Buffer.from(flatSrc.split(',')[1], 'base64')));
+    assert(flatDecoded === shareUrl, `flat QR fallback should decode, got ${flatDecoded}`);
+    console.log('✓ Flat QR fallback decodes via jsQR');
+
+    // 3D orbit → Top View still decodes.
+    await cdp.click(`Array.from(document.querySelectorAll('.scene-btn')).find(b => b.textContent.trim() === '3D')`);
+    await sleep(500);
+    await cdp.dragCanvas('.result-canvas canvas', 140, 60);
+    await sleep(300);
+    await cdp.click(`Array.from(document.querySelectorAll('.scene-btn')).find(b => b.textContent.trim() === 'Top')`);
+    await sleep(700);
+    decoded = decodePng(await cdp.screenshotElement('.result-viewport'));
+    assert(decoded === shareUrl, `Top View after 3D orbit should decode, got ${decoded}`);
+    console.log('✓ 3D orbit → Top View still decodes via jsQR');
+
+    // 5. Open the decoded URL (simulating a phone scan) → gift page reconstructs original bouquet.
+    await cdp.click(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === '中文')`);
+    await cdp.waitFor(`document.documentElement.lang === 'zh-CN'`);
+    await cdp.send('Page.navigate', { url: decoded });
+    await cdp.waitFor(`document.querySelector('h1')?.textContent.includes('有人为你') && !!document.querySelector('.gift-canvas canvas')`, 45000, 'gift page in Chinese');
+    const giftMessage = await cdp.evaluate(`document.querySelector('.gift-message-text')?.textContent.trim()`);
+    assert(giftMessage === customMessage, `gift message should match original, got ${giftMessage}`);
+    const giftDetails = await cdp.evaluate(`document.querySelector('.gift-details')?.textContent || ''`);
+    assert(giftDetails.includes('Grand') || giftDetails.includes('盛大') || giftDetails.includes('大束'), `gift size should be grand, got ${giftDetails.slice(0, 200)}`);
+    assert(giftDetails.includes('象牙') || giftDetails.includes('Ivory'), `gift paper should be ivory, got ${giftDetails.slice(0, 200)}`);
+    assert(giftDetails.includes('丝带') || giftDetails.includes('Silk'), `gift ribbon should be silk, got ${giftDetails.slice(0, 200)}`);
+    const chips = await cdp.evaluate(`document.querySelectorAll('.gift-flower-chip').length`);
+    assert(chips > 0, 'gift flower list should be rendered');
+    console.log('✓ Gift page reconstructs original message, size, wrapping, ribbon and flower list from token');
+
+    // Gift 3D canvas is genuinely interactive (touch orbit changes rendered pixels).
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await sleep(800);
+    const overflowGift = await cdp.evaluate(`document.documentElement.scrollWidth - window.innerWidth`);
+    assert(overflowGift <= 1, `mobile gift horizontal overflow = ${overflowGift}px`);
+    const autoRotateBtn = await cdp.evaluate(`document.querySelector('.scene-controls button[aria-pressed="true"]')?.textContent.trim() || ''`);
+    if (autoRotateBtn) await cdp.click(`document.querySelector('.scene-controls button[aria-pressed="true"]')`);
+    await sleep(500);
+    const beforeOrbit = await cdp.screenshotElement('.gift-canvas');
+    await cdp.touchDragElement('.gift-canvas canvas', 120, -30);
+    await sleep(700);
+    const afterOrbit = await cdp.screenshotElement('.gift-canvas');
+    const orbitDiff = pngDiffRatio(beforeOrbit, afterOrbit);
+    assert(orbitDiff > 0.008, `mobile 3D touch-orbit should rotate bouquet (diff=${orbitDiff})`);
+    console.log(`✓ Mobile 390×844 gift 3D touch-orbit works (diff=${(orbitDiff * 100).toFixed(1)}%)`);
+
+    // EN / 中文 switch on gift page.
+    await cdp.click(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'EN')`);
+    await cdp.waitFor(`document.documentElement.lang === 'en'`);
+    console.log('✓ EN / 中文 switching works on gift page');
+
+    // 6. Zero /api requests and zero runtime errors (true static single file).
+    assert(cdp.apiRequests.length === 0, `static HTML must not call /api, got: ${cdp.apiRequests.join(', ')}`);
+    assert(cdp.pageErrors.length === 0, `no runtime errors expected, got: ${cdp.pageErrors.join(' | ')}`);
+    console.log('✓ Zero /api requests and zero runtime errors');
+
+    console.log('\n✅ ALL STATIC SINGLE-FILE E2E CHECKS PASSED');
+  } catch (error) {
+    console.error('\n❌ STATIC E2E FAILED:', error.message);
+    await cleanup();
+    process.exit(1);
+  }
+  await cleanup();
+  process.exit(0);
+}
+
+main();
