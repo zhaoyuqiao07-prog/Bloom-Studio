@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import {
+  angleDeltaDeg,
+  computePinchTransform,
+  measureTwoPointers,
+  type PinchTransformInput,
+} from '../../src/lib/gesture';
+
+const BASE: PinchTransformInput = {
+  startDist: 100,
+  startAngle: 0,
+  origScale: 1,
+  origRotation: 0,
+  a: { x: 0, y: 0 },
+  b: { x: 100, y: 0 },
+};
+
+describe('two-finger gesture math', () => {
+  it('measures finger distance and direction', () => {
+    const m = measureTwoPointers({ x: 10, y: 10 }, { x: 13, y: 14 });
+    expect(m.dist).toBeCloseTo(5, 6);
+    expect(m.angle).toBeCloseTo(Math.atan2(4, 3), 6);
+  });
+
+  it('spreading fingers apart scales the flower up', () => {
+    const r = computePinchTransform({ ...BASE, b: { x: 150, y: 0 } });
+    expect(r.scale).toBe(1.5);
+    expect(r.rotation).toBe(0);
+  });
+
+  it('pinching fingers together scales the flower down', () => {
+    const r = computePinchTransform({ ...BASE, origScale: 1.6, b: { x: 50, y: 0 } });
+    expect(r.scale).toBe(0.8);
+    expect(r.rotation).toBe(0);
+  });
+
+  it('twisting the finger line clockwise rotates the flower clockwise', () => {
+    // Rotate B 30° clockwise around A in screen coordinates (y grows down).
+    const rad = (30 * Math.PI) / 180;
+    const b = { x: Math.cos(rad) * 100, y: Math.sin(rad) * 100 };
+    const r = computePinchTransform({ ...BASE, b });
+    expect(r.angleDelta).toBeCloseTo(30, 6);
+    expect(r.rotation).toBe(30);
+    expect(r.scale).toBe(1);
+  });
+
+  it('combines pinch scale and twist rotation in a single frame', () => {
+    const rad = (-40 * Math.PI) / 180;
+    const b = { x: Math.cos(rad) * 120, y: Math.sin(rad) * 120 };
+    const r = computePinchTransform({ ...BASE, origScale: 1.2, origRotation: 10, b });
+    expect(r.scale).toBe(1.44);
+    expect(r.rotation).toBe(-30);
+  });
+
+  it('takes the short way around the ±180° boundary', () => {
+    const from = (170 * Math.PI) / 180;
+    const to = (-170 * Math.PI) / 180;
+    expect(angleDeltaDeg(from, to)).toBeCloseTo(20, 6);
+    expect(angleDeltaDeg(to, from)).toBeCloseTo(-20, 6);
+  });
+
+  it('clamps scale to the panel range', () => {
+    expect(computePinchTransform({ ...BASE, origScale: 1, b: { x: 500, y: 0 } }).scale).toBe(2.4);
+    expect(computePinchTransform({ ...BASE, origScale: 1, b: { x: 5, y: 0 } }).scale).toBe(0.5);
+  });
+
+  it('clamps rotation to the panel range', () => {
+    const cw = { x: 0, y: 200 };
+    const ccw = { x: 0, y: -200 };
+    expect(computePinchTransform({ ...BASE, b: cw }).rotation).toBe(90);
+    expect(computePinchTransform({ ...BASE, b: ccw }).rotation).toBe(-90);
+  });
+
+  it('stays finite when fingers start almost on top of each other', () => {
+    const r = computePinchTransform({
+      ...BASE,
+      startDist: 0,
+      a: { x: 50, y: 50 },
+      b: { x: 50, y: 50 },
+    });
+    expect(Number.isFinite(r.scale)).toBe(true);
+    expect(Number.isFinite(r.rotation)).toBe(true);
+    expect(r.scale).toBeGreaterThanOrEqual(0.5);
+    expect(r.scale).toBeLessThanOrEqual(2.4);
+  });
+});

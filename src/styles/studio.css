@@ -88,10 +88,19 @@
   cursor: grab;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
 }
 
 .studio-canvas-frame.is-dragging .flower-rotor,
 .studio-canvas-frame.is-dragging .flower-anchor.is-interactive .flower-rotor {
+  cursor: grabbing;
+}
+
+/* Two-finger pinch/twist: rotation must track the fingers with zero easing lag. */
+.studio-canvas-frame.is-pinching .flower-rotor,
+.studio-canvas-frame.is-pinching .flower-anchor.is-interactive .flower-rotor {
+  transition: none;
   cursor: grabbing;
 }
 
@@ -704,6 +713,10 @@
   box-shadow: 0 18px 46px rgba(85, 74, 77, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   transition: box-shadow 0.25s ease;
   isolation: isolate;
+  /* The canvas owns touch gestures: two-finger pinch must never zoom or scroll the page. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .studio-canvas-frame.is-dragover {
@@ -739,6 +752,7 @@
   transform-origin: 50% 60%;
   transition: transform 0.45s var(--ease-out);
   will-change: transform;
+  touch-action: none;
 }
 
 .studio-view .bouquet-artwork {
@@ -880,10 +894,35 @@
   font-size: 0.7rem;
   font-weight: 700;
   color: var(--ink-faint);
-  max-width: 42%;
+  max-width: 46%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.gesture-badge {
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 11px;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  background: rgba(255, 253, 249, 0.9);
+  box-shadow: 2px 2px 0 rgba(85, 74, 77, 0.16), 0 8px 20px rgba(85, 74, 77, 0.12);
+  font-size: 0.74rem;
+  font-weight: 900;
+  color: var(--ink);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.gesture-note {
+  margin-top: 6px;
 }
 
 .drop-overlay {

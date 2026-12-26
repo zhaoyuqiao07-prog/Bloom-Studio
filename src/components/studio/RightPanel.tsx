@@ -261,6 +261,7 @@ export function RightPanel({ api }: { api: BouquetStudioApi }) {
                 onTouchEnd={api.endTransaction}
                 onBlur={api.endTransaction}
               />
+              <p className="field-note gesture-note">{t('studio.gestureNote')}</p>
             </div>
 
             <div className="control-block">

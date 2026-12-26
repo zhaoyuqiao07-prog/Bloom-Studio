@@ -171,6 +171,12 @@ class CdpClient {
     await sleep(60);
     await touch('touchEnd', cx + dx, cy + dy);
   }
+  async touch(type, points) {
+    await this.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: points.map((p) => ({ x: p.x, y: p.y, id: p.id, radiusX: 6, radiusY: 6, force: 1 })),
+    });
+  }
   async screenshotElement(selector) {
     const rect = await this.evaluate(
       `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.max(0, r.x), y: Math.max(0, r.y), width: r.width, height: r.height, dpr: window.devicePixelRatio || 1 }; })()`,
@@ -446,6 +452,139 @@ async function main() {
     await cdp.click(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'EN')`);
     await cdp.waitFor(`document.documentElement.lang === 'en'`);
     console.log('✓ EN / 中文 switching works on gift page');
+
+    // 5b. Mobile studio: edit one flower directly on the canvas with two fingers
+    //     (pinch = scale, twist = rotate), plus single-finger drag and one-step undo.
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await cdp.send('Page.navigate', { url: `${base}/#/studio` });
+    await cdp.waitFor(`document.querySelectorAll('.flower-card').length === 35`, 45000, 'mobile studio');
+    await sleep(600);
+    const stemsBefore = await cdp.evaluate(`document.querySelectorAll('.flower-anchor.is-interactive').length`);
+    await cdp.click(`document.querySelectorAll('.flower-card-btn')[0]`);
+    await cdp.waitFor(
+      `document.querySelectorAll('.flower-anchor.is-interactive').length === ${stemsBefore + 1} && !!document.querySelector('.flower-anchor.is-selected')`,
+      10000,
+      'selected flower added on mobile',
+    );
+    await sleep(500);
+
+    const readSelected = () =>
+      cdp.evaluate(`(() => {
+        const outs = Array.from(document.querySelectorAll('.inspector .control-label output')).map((o) => o.textContent);
+        const rotor = document.querySelector('.flower-anchor.is-selected .flower-rotor');
+        const anchor = document.querySelector('.flower-anchor.is-selected');
+        if (!rotor || !anchor) return null;
+        const r = rotor.getBoundingClientRect();
+        return {
+          scale: parseFloat((outs[0] || '').replace(/[^0-9.]/g, '')),
+          rotation: parseInt((outs[1] || '').replace(/[^0-9-]/g, ''), 10),
+          x: parseFloat(anchor.style.left),
+          y: parseFloat(anchor.style.top),
+          rect: { cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height },
+        };
+      })()`);
+
+    // Two fingers on the bloom: spread 1.5× and twist 30° clockwise.
+    const g0 = await readSelected();
+    assert(!!g0 && Number.isFinite(g0.scale) && Number.isFinite(g0.rotation), 'selected flower state should be readable');
+    const half = Math.min(16, g0.rect.w * 0.22);
+    const p1 = { x: Math.round(g0.rect.cx - half), y: Math.round(g0.rect.cy), id: 1 };
+    const p2 = { x: Math.round(g0.rect.cx + half), y: Math.round(g0.rect.cy), id: 2 };
+    await cdp.touch('touchStart', [p1]);
+    await sleep(50);
+    await cdp.touch('touchStart', [p1, p2]);
+    await sleep(60);
+    const badgeDuring = await cdp.evaluate(`!!document.querySelector('.gesture-badge')`);
+    assert(badgeDuring, 'live scale/rotation badge should appear during a two-finger gesture');
+    const spread = 1.5;
+    const twist = (30 * Math.PI) / 180;
+    const moved = (p) => {
+      const dx = (p.x - g0.rect.cx) * spread;
+      const dy = (p.y - g0.rect.cy) * spread;
+      return {
+        id: p.id,
+        x: Math.round(g0.rect.cx + dx * Math.cos(twist) - dy * Math.sin(twist)),
+        y: Math.round(g0.rect.cy + dx * Math.sin(twist) + dy * Math.cos(twist)),
+      };
+    };
+    await cdp.touch('touchMove', [moved(p1), moved(p2)]);
+    await sleep(100);
+    const g1 = await readSelected();
+    await cdp.touch('touchEnd', []);
+    await sleep(150);
+    const badgeAfter = await cdp.evaluate(`!!document.querySelector('.gesture-badge')`);
+    assert(!badgeAfter, 'gesture badge should disappear after fingers lift');
+    assert(
+      g1.scale > g0.scale * 1.35 && g1.scale < g0.scale * 1.65,
+      `two-finger spread should scale flower ~1.5× (${g0.scale} → ${g1.scale})`,
+    );
+    assert(
+      Math.abs(g1.rotation - g0.rotation - 30) <= 2,
+      `two-finger twist should rotate flower ~+30° (${g0.rotation}° → ${g1.rotation}°)`,
+    );
+    console.log(
+      `✓ Mobile studio two-finger pinch + twist edits flower in place (scale ${g0.scale}→${g1.scale}, rotation ${g0.rotation}°→${g1.rotation}°)`,
+    );
+
+    // One undo reverts scale and rotation together (single gesture transaction).
+    await cdp.click(`document.querySelector('.history-controls .icon-btn')`);
+    await sleep(200);
+    const g2 = await readSelected();
+    assert(
+      Math.abs(g2.scale - g0.scale) < 0.011 && Math.abs(g2.rotation - g0.rotation) <= 1,
+      `one undo should revert pinch scale + rotation together (got ${g2.scale}, ${g2.rotation})`,
+    );
+    console.log('✓ One undo reverts the whole two-finger gesture');
+
+    // Single-finger drag still moves the flower without touching scale/rotation.
+    const d0 = await readSelected();
+    const dp = { x: Math.round(d0.rect.cx), y: Math.round(d0.rect.cy), id: 11 };
+    await cdp.touch('touchStart', [dp]);
+    await sleep(40);
+    await cdp.touch('touchMove', [{ x: dp.x + 24, y: dp.y - 12, id: 11 }]);
+    await sleep(80);
+    const d1 = await readSelected();
+    await cdp.touch('touchEnd', []);
+    await sleep(120);
+    assert(Math.abs(d1.x - d0.x) > 15 && Math.abs(d1.y - d0.y) > 8, `single-finger drag should move flower (${d0.x},${d0.y} → ${d1.x},${d1.y})`);
+    assert(Math.abs(d1.scale - d0.scale) < 0.001 && d1.rotation === d0.rotation, 'single-finger drag must not change scale or rotation');
+    await cdp.click(`document.querySelector('.history-controls .icon-btn')`);
+    await sleep(200);
+    const d2 = await readSelected();
+    assert(Math.abs(d2.x - d0.x) < 1 && Math.abs(d2.y - d0.y) < 1, 'undo should restore the dragged position');
+    console.log('✓ Single-finger drag still moves the flower; undo restores it');
+
+    // First finger on the flower, second finger outside it: still pinches that flower.
+    const b0 = await readSelected();
+    const f1 = { x: Math.round(b0.rect.cx), y: Math.round(b0.rect.cy), id: 31 };
+    const f2 = { x: f1.x, y: Math.round(f1.y - b0.rect.h * 0.75), id: 32 };
+    await cdp.touch('touchStart', [f1]);
+    await sleep(40);
+    await cdp.touch('touchStart', [f1, f2]);
+    await sleep(60);
+    const f3 = { x: f1.x, y: Math.round(f1.y - (f1.y - f2.y) * 1.25), id: 32 };
+    await cdp.touch('touchMove', [f1, f3]);
+    await sleep(100);
+    const b1 = await readSelected();
+    await cdp.touch('touchEnd', []);
+    await sleep(120);
+    assert(
+      b1.scale > b0.scale * 1.15 && b1.scale < b0.scale * 1.35,
+      `second finger outside the flower should still scale the active flower (${b0.scale} → ${b1.scale})`,
+    );
+    console.log('✓ Second finger may land outside the flower and still pinch it');
+
+    // Page must not zoom or scroll while pinching; background tap clears selection.
+    const viewportScale = await cdp.evaluate(`window.visualViewport ? window.visualViewport.scale : 1`);
+    assert(Math.abs(viewportScale - 1) < 0.01, `two-finger pinch must not zoom the page (scale=${viewportScale})`);
+    const stageBox = await cdp.evaluate(`(() => { const r = document.querySelector('.studio-view').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+    const bg = { x: Math.round(stageBox.x + stageBox.w * 0.12), y: Math.round(stageBox.y + stageBox.h * 0.15), id: 41 };
+    await cdp.touch('touchStart', [bg]);
+    await cdp.touch('touchEnd', []);
+    await sleep(120);
+    const stillSelected = await cdp.evaluate(`!!document.querySelector('.flower-anchor.is-selected')`);
+    assert(!stillSelected, 'tapping the empty canvas should clear the selection');
+    console.log('✓ Pinch does not zoom the page; tapping the canvas background clears selection');
 
     // 6. Zero /api requests and zero runtime errors (true static single file).
     assert(cdp.apiRequests.length === 0, `static HTML must not call /api, got: ${cdp.apiRequests.join(', ')}`);

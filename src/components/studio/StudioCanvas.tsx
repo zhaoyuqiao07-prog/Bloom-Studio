@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import type { FlowerInstance, ViewMode } from '../../lib/types';
+import type { ViewMode } from '../../lib/types';
 import { useI18n } from '../../i18n/I18nContext';
 import type { BouquetStudioApi } from '../../hooks/useBouquetStudio';
+import {
+  computePinchTransform,
+  measureTwoPointers,
+  GESTURE_SCALE_MAX,
+  GESTURE_SCALE_MIN,
+} from '../../lib/gesture';
 import { BouquetArtwork } from '../BouquetArtwork';
 import { StudioBackdrop } from '../StudioBackdrop';
 import { PixelIcon } from '../PixelIcon';
@@ -25,6 +31,37 @@ const VIEW_TRANSFORM: Record<ViewMode, string> = {
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 1.8;
 
+interface TrackedPointer {
+  x: number;
+  y: number;
+  flowerId: string | null;
+}
+
+interface DragGesture {
+  mode: 'drag';
+  flowerId: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  origX: number;
+  origY: number;
+  kx: number;
+  ky: number;
+}
+
+interface PinchGesture {
+  mode: 'pinch';
+  flowerId: string;
+  p1: number;
+  p2: number;
+  startDist: number;
+  startAngle: number;
+  origScale: number;
+  origRotation: number;
+}
+
+type Gesture = DragGesture | PinchGesture;
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
@@ -36,18 +73,15 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
   const apiRef = useRef(api);
   apiRef.current = api;
   const [fit, setFit] = useState(0.7);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [gestureUi, setGestureUi] = useState<{ id: string; mode: 'drag' | 'pinch' } | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const dragRef = useRef<{
-    id: string;
-    pointerId: number;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-    kx: number;
-    ky: number;
-  } | null>(null);
+  const pointersRef = useRef<Map<number, TrackedPointer>>(new Map());
+  const gestureRef = useRef<Gesture | null>(null);
+  const txActiveRef = useRef(false);
+  const wheelRef = useRef<{ id: string; scale: number; timer: number } | null>(null);
+
+  const draggingId = gestureUi?.id ?? null;
+  const pinching = gestureUi?.mode === 'pinch';
 
   useEffect(() => {
     const el = frameRef.current;
@@ -64,54 +98,241 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
     return () => ro.disconnect();
   }, []);
 
-  const handleFlowerPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>, flower: FlowerInstance) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    event.preventDefault();
-    const stage = stageRef.current;
-    if (!stage) return;
-    const rect = stage.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
-    apiRef.current.setSelectedId(flower.id);
-    dragRef.current = {
-      id: flower.id,
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      origX: flower.x,
-      origY: flower.y,
-      kx: 900 / rect.width,
-      ky: 900 / rect.height,
-    };
-    apiRef.current.beginTransaction();
-    setDraggingId(flower.id);
+  /** Close the debounced trackpad-pinch transaction (if it owns the history snapshot). */
+  const endWheel = useCallback(() => {
+    const w = wheelRef.current;
+    if (!w) return;
+    window.clearTimeout(w.timer);
+    wheelRef.current = null;
+    if (txActiveRef.current && !gestureRef.current) {
+      txActiveRef.current = false;
+      apiRef.current.endTransaction();
+    }
   }, []);
 
-  useEffect(() => {
-    if (!draggingId) return;
-    const onMove = (e: PointerEvent) => {
-      const d = dragRef.current;
-      if (!d || e.pointerId !== d.pointerId) return;
-      e.preventDefault();
-      const nx = clamp(d.origX + (e.clientX - d.startX) * d.kx, 16, 884);
-      const ny = clamp(d.origY + (e.clientY - d.startY) * d.ky, 80, 884);
-      apiRef.current.updateFlowerLive(d.id, { x: nx, y: ny });
-    };
-    const onUp = (e: PointerEvent) => {
-      const d = dragRef.current;
-      if (!d || e.pointerId !== d.pointerId) return;
+  /** Finish any pointer gesture as one undoable transaction and release all tracked fingers. */
+  const finishGesture = useCallback(() => {
+    gestureRef.current = null;
+    pointersRef.current.clear();
+    if (txActiveRef.current) {
+      txActiveRef.current = false;
       apiRef.current.endTransaction();
-      dragRef.current = null;
-      setDraggingId(null);
+    }
+    setGestureUi(null);
+  }, []);
+
+  /** Promote a second finger into a pinch + twist gesture on the target flower. */
+  const startPinch = useCallback((p1: number, p2: number, flowerId: string) => {
+    const a = pointersRef.current.get(p1);
+    const b = pointersRef.current.get(p2);
+    if (!a || !b) return;
+    const flower = apiRef.current.design.flowers.find((f) => f.id === flowerId);
+    if (!flower) return;
+    const { dist, angle } = measureTwoPointers(a, b);
+    if (!txActiveRef.current) {
+      apiRef.current.beginTransaction();
+      txActiveRef.current = true;
+    }
+    gestureRef.current = {
+      mode: 'pinch',
+      flowerId,
+      p1,
+      p2,
+      startDist: Math.max(dist, 10),
+      startAngle: angle,
+      origScale: flower.scale,
+      origRotation: flower.rotation,
     };
+    setGestureUi({ id: flowerId, mode: 'pinch' });
+  }, []);
+
+  /**
+   * Capture every pointer that lands on the 900×900 stage, so the gesture state
+   * machine sees the first finger, the second finger, and background taps in one place.
+   * - First finger on a flower: select + drag (existing behaviour).
+   * - Second finger anywhere: pinch to scale and twist to rotate the active flower.
+   * - Background tap: selection clears on pointer-up, unless a pinch took over.
+   */
+  const handleStagePointerDownCapture = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      const pointers = pointersRef.current;
+      const target = event.target as Element | null;
+      const anchor = target?.closest?.('.flower-anchor') as HTMLElement | null;
+      const flowerId = anchor?.dataset.flowerId ?? null;
+
+      // A third finger is ignored so the active pinch stays stable.
+      if (pointers.size >= 2) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+
+      const stage = stageRef.current;
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+
+      if (pointers.size === 0) {
+        pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, flowerId });
+        if (!flowerId) return; // background: keep the event passive; deselect on tap-up
+        const flower = apiRef.current.design.flowers.find((f) => f.id === flowerId);
+        if (!flower) {
+          pointers.clear();
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        endWheel();
+        apiRef.current.setSelectedId(flowerId);
+        apiRef.current.beginTransaction();
+        txActiveRef.current = true;
+        gestureRef.current = {
+          mode: 'drag',
+          flowerId,
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          origX: flower.x,
+          origY: flower.y,
+          kx: 900 / rect.width,
+          ky: 900 / rect.height,
+        };
+        setGestureUi({ id: flowerId, mode: 'drag' });
+        return;
+      }
+
+      // Second finger: promote the active flower (or the flower under the new finger)
+      // into a two-finger pinch/rotate gesture. The first finger may be on background.
+      const firstEntry = pointers.entries().next().value as [number, TrackedPointer] | undefined;
+      if (!firstEntry) return;
+      const [firstId, firstPointer] = firstEntry;
+      const activeGesture = gestureRef.current;
+      const targetFlower =
+        activeGesture?.mode === 'drag' ? activeGesture.flowerId : firstPointer.flowerId ?? flowerId;
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, flowerId });
+      if (!targetFlower) return; // both fingers on background
+      event.preventDefault();
+      event.stopPropagation();
+      endWheel();
+      apiRef.current.setSelectedId(targetFlower);
+      startPinch(firstId, event.pointerId, targetFlower);
+    },
+    [endWheel, startPinch],
+  );
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const pointers = pointersRef.current;
+      const p = pointers.get(e.pointerId);
+      if (!p) return;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      const g = gestureRef.current;
+      if (!g) return;
+
+      if (g.mode === 'drag') {
+        if (e.pointerId !== g.pointerId) return;
+        e.preventDefault();
+        const nx = clamp(g.origX + (e.clientX - g.startX) * g.kx, 16, 884);
+        const ny = clamp(g.origY + (e.clientY - g.startY) * g.ky, 80, 884);
+        apiRef.current.updateFlowerLive(g.flowerId, { x: nx, y: ny });
+        return;
+      }
+
+      if (e.pointerId !== g.p1 && e.pointerId !== g.p2) return;
+      const a = pointers.get(g.p1);
+      const b = pointers.get(g.p2);
+      if (!a || !b) return;
+      e.preventDefault();
+      const next = computePinchTransform({
+        startDist: g.startDist,
+        startAngle: g.startAngle,
+        origScale: g.origScale,
+        origRotation: g.origRotation,
+        a,
+        b,
+      });
+      apiRef.current.updateFlowerLive(g.flowerId, { scale: next.scale, rotation: next.rotation });
+    };
+
+    const onUp = (e: PointerEvent) => {
+      const pointers = pointersRef.current;
+      const p = pointers.get(e.pointerId);
+      if (!p) return;
+      pointers.delete(e.pointerId);
+      const g = gestureRef.current;
+      if (!g) {
+        // A clean background tap clears the selection (deferred so a second finger can pinch first).
+        if (p.flowerId === null) apiRef.current.setSelectedId(null);
+        return;
+      }
+      if (g.mode === 'drag') {
+        if (e.pointerId === g.pointerId) finishGesture();
+        return;
+      }
+      if (e.pointerId === g.p1 || e.pointerId === g.p2) finishGesture();
+    };
+
+    const onCancel = (e: PointerEvent) => {
+      const pointers = pointersRef.current;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      if (gestureRef.current) finishGesture();
+    };
+
+    const onBlur = () => {
+      if (gestureRef.current) finishGesture();
+      else pointersRef.current.clear();
+    };
+
     window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onBlur);
     };
-  }, [draggingId]);
+  }, [finishGesture]);
+
+  // Trackpad / mouse pinch (Ctrl + wheel) scales the flower under the cursor or the selected one.
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey || e.metaKey) return;
+      if (gestureRef.current) return;
+      const target = e.target as Element | null;
+      const anchor = target?.closest?.('.flower-anchor') as HTMLElement | null;
+      const flowerId = anchor?.dataset.flowerId ?? apiRef.current.selectedId;
+      if (!flowerId) return;
+      const flower = apiRef.current.design.flowers.find((f) => f.id === flowerId);
+      if (!flower) return;
+      e.preventDefault();
+      apiRef.current.setSelectedId(flowerId);
+      let w = wheelRef.current;
+      if (!w || w.id !== flowerId) {
+        if (w) endWheel();
+        apiRef.current.beginTransaction();
+        txActiveRef.current = true;
+        w = { id: flowerId, scale: flower.scale, timer: 0 };
+        wheelRef.current = w;
+      }
+      const factor = clamp(Math.exp(-e.deltaY * 0.0015), 0.8, 1.25);
+      w.scale = clamp(Number((w.scale * factor).toFixed(2)), GESTURE_SCALE_MIN, GESTURE_SCALE_MAX);
+      apiRef.current.updateFlowerLive(flowerId, { scale: w.scale });
+      window.clearTimeout(w.timer);
+      w.timer = window.setTimeout(() => endWheel(), 260);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      endWheel();
+    };
+  }, [endWheel]);
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (!e.dataTransfer.types.includes('text/bloom-flower') && !e.dataTransfer.types.includes('text/plain')) return;
@@ -144,7 +365,7 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
     <section className="canvas-column" aria-label={t('aria.flowerCanvas')}>
       <div
         ref={frameRef}
-        className={`studio-canvas-frame glass ${dragOver ? 'is-dragover' : ''} ${draggingId ? 'is-dragging' : ''} ${view !== 'front' ? 'is-tilted' : ''}`}
+        className={`studio-canvas-frame glass ${dragOver ? 'is-dragover' : ''} ${draggingId ? 'is-dragging' : ''} ${pinching ? 'is-pinching' : ''} ${view !== 'front' ? 'is-tilted' : ''}`}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -161,14 +382,9 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
             ref={stageRef}
             className={`studio-view view-${view}`}
             style={{ transform: `scale(${zoom}) ${VIEW_TRANSFORM[view]}` }}
+            onPointerDownCapture={handleStagePointerDownCapture}
           >
-            <BouquetArtwork
-              design={api.design}
-              selectedId={api.selectedId}
-              interactive
-              onFlowerPointerDown={handleFlowerPointerDown}
-              onBackgroundPointerDown={() => api.setSelectedId(null)}
-            />
+            <BouquetArtwork design={api.design} selectedId={api.selectedId} interactive />
           </div>
         </div>
 
@@ -201,6 +417,17 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
             </button>
           </div>
         </div>
+
+        {/* live feedback while two fingers scale & rotate the selected flower */}
+        {pinching && api.selectedFlower && (
+          <div className="gesture-badge glass-strong" role="status" aria-live="polite">
+            <PixelIcon name="zoomIn" size={12} />
+            <span>×{api.selectedFlower.scale.toFixed(2)}</span>
+            <span className="status-sep">·</span>
+            <PixelIcon name="rotate" size={12} />
+            <span>{Math.round(api.selectedFlower.rotation)}°</span>
+          </div>
+        )}
 
         {/* status chip */}
         <div className="canvas-status glass-strong">
