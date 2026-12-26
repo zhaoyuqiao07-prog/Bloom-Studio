@@ -1,0 +1,13 @@
+node_modules
+dist
+.npm-cache
+.env
+.env.local
+server/data/bouquets.json
+test-results
+screenshots
+tests/screenshots
+outputs
+.workbuddy-ai
+*.log
+.DS_Store
