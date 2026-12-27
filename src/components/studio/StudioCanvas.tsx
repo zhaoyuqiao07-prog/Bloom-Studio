@@ -3,7 +3,9 @@ import type { ViewMode } from '../../lib/types';
 import { useI18n } from '../../i18n/I18nContext';
 import type { BouquetStudioApi } from '../../hooks/useBouquetStudio';
 import {
+  applyWheelRotation,
   computePinchTransform,
+  computeTrackpadTransform,
   measureTwoPointers,
   GESTURE_SCALE_MAX,
   GESTURE_SCALE_MIN,
@@ -74,14 +76,17 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
   apiRef.current = api;
   const [fit, setFit] = useState(0.7);
   const [gestureUi, setGestureUi] = useState<{ id: string; mode: 'drag' | 'pinch' } | null>(null);
+  const [adjustUi, setAdjustUi] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const pointersRef = useRef<Map<number, TrackedPointer>>(new Map());
   const gestureRef = useRef<Gesture | null>(null);
   const txActiveRef = useRef(false);
-  const wheelRef = useRef<{ id: string; scale: number; timer: number } | null>(null);
+  const wheelRef = useRef<{ id: string; scale: number; rotation: number; timer: number } | null>(null);
+  const trackpadRef = useRef<{ id: string; origScale: number; origRotation: number } | null>(null);
 
   const draggingId = gestureUi?.id ?? null;
   const pinching = gestureUi?.mode === 'pinch';
+  const showAdjustBadge = pinching || adjustUi !== null;
 
   useEffect(() => {
     const el = frameRef.current;
@@ -98,13 +103,25 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
     return () => ro.disconnect();
   }, []);
 
-  /** Close the debounced trackpad-pinch transaction (if it owns the history snapshot). */
+  /** Close the debounced wheel transaction (Ctrl+wheel scale or two-finger swipe rotate). */
   const endWheel = useCallback(() => {
     const w = wheelRef.current;
     if (!w) return;
     window.clearTimeout(w.timer);
     wheelRef.current = null;
-    if (txActiveRef.current && !gestureRef.current) {
+    setAdjustUi(null);
+    if (txActiveRef.current && !gestureRef.current && !trackpadRef.current) {
+      txActiveRef.current = false;
+      apiRef.current.endTransaction();
+    }
+  }, []);
+
+  /** Close a Safari trackpad pinch/twist gesture transaction. */
+  const endTrackpad = useCallback(() => {
+    if (!trackpadRef.current) return;
+    trackpadRef.current = null;
+    setAdjustUi(null);
+    if (txActiveRef.current && !gestureRef.current && !wheelRef.current) {
       txActiveRef.current = false;
       apiRef.current.endTransaction();
     }
@@ -175,6 +192,8 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
 
       if (pointers.size === 0) {
         pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, flowerId });
+        endWheel();
+        endTrackpad();
         if (!flowerId) return; // background: keep the event passive; deselect on tap-up
         const flower = apiRef.current.design.flowers.find((f) => f.id === flowerId);
         if (!flower) {
@@ -183,7 +202,6 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
         }
         event.preventDefault();
         event.stopPropagation();
-        endWheel();
         apiRef.current.setSelectedId(flowerId);
         apiRef.current.beginTransaction();
         txActiveRef.current = true;
@@ -215,10 +233,11 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
       event.preventDefault();
       event.stopPropagation();
       endWheel();
+      endTrackpad();
       apiRef.current.setSelectedId(targetFlower);
       startPinch(firstId, event.pointerId, targetFlower);
     },
-    [endWheel, startPinch],
+    [endTrackpad, endWheel, startPinch],
   );
 
   useEffect(() => {
@@ -298,14 +317,19 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
     };
   }, [finishGesture]);
 
-  // Trackpad / mouse pinch (Ctrl + wheel) scales the flower under the cursor or the selected one.
+  // Desktop trackpad gestures:
+  // - Ctrl + wheel (pinch) scales the flower under the cursor or the selected one.
+  // - Two-finger horizontal swipe (wheel deltaX) rotates it on Chrome / Edge / Firefox.
   useEffect(() => {
     const el = frameRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey || e.metaKey) return;
-      if (gestureRef.current) return;
+      if (gestureRef.current || trackpadRef.current) return;
+      const pinch = e.ctrlKey && !e.metaKey;
+      const horizontal = !e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 0.01;
+      if (!pinch && !horizontal) return;
       const target = e.target as Element | null;
+      if (target?.closest?.('.canvas-controls')) return;
       const anchor = target?.closest?.('.flower-anchor') as HTMLElement | null;
       const flowerId = anchor?.dataset.flowerId ?? apiRef.current.selectedId;
       if (!flowerId) return;
@@ -318,12 +342,18 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
         if (w) endWheel();
         apiRef.current.beginTransaction();
         txActiveRef.current = true;
-        w = { id: flowerId, scale: flower.scale, timer: 0 };
+        w = { id: flowerId, scale: flower.scale, rotation: flower.rotation, timer: 0 };
         wheelRef.current = w;
+        setAdjustUi(flowerId);
       }
-      const factor = clamp(Math.exp(-e.deltaY * 0.0015), 0.8, 1.25);
-      w.scale = clamp(Number((w.scale * factor).toFixed(2)), GESTURE_SCALE_MIN, GESTURE_SCALE_MAX);
-      apiRef.current.updateFlowerLive(flowerId, { scale: w.scale });
+      if (pinch) {
+        const factor = clamp(Math.exp(-e.deltaY * 0.0015), 0.8, 1.25);
+        w.scale = clamp(Number((w.scale * factor).toFixed(2)), GESTURE_SCALE_MIN, GESTURE_SCALE_MAX);
+        apiRef.current.updateFlowerLive(flowerId, { scale: w.scale });
+      } else {
+        w.rotation = applyWheelRotation(w.rotation, e.deltaX);
+        apiRef.current.updateFlowerLive(flowerId, { rotation: Math.round(w.rotation) });
+      }
       window.clearTimeout(w.timer);
       w.timer = window.setTimeout(() => endWheel(), 260);
     };
@@ -333,6 +363,59 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
       endWheel();
     };
   }, [endWheel]);
+
+  // Safari desktop trackpad pinch + twist fires GestureEvents with cumulative scale / rotation.
+  // Touchscreens are handled by pointer events above, so only fine-pointer (desktop) devices use this.
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const isDesktopPointer = () =>
+      typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const onGestureStart = (raw: Event) => {
+      if (!isDesktopPointer() || gestureRef.current || trackpadRef.current) return;
+      const target = raw.target as Element | null;
+      if (target?.closest?.('.canvas-controls')) return;
+      const anchor = target?.closest?.('.flower-anchor') as HTMLElement | null;
+      const flowerId = anchor?.dataset.flowerId ?? apiRef.current.selectedId;
+      if (!flowerId) return;
+      const flower = apiRef.current.design.flowers.find((f) => f.id === flowerId);
+      if (!flower) return;
+      raw.preventDefault();
+      endWheel();
+      apiRef.current.setSelectedId(flowerId);
+      apiRef.current.beginTransaction();
+      txActiveRef.current = true;
+      trackpadRef.current = { id: flowerId, origScale: flower.scale, origRotation: flower.rotation };
+      setAdjustUi(flowerId);
+    };
+    const onGestureChange = (raw: Event) => {
+      const state = trackpadRef.current;
+      if (!state) return;
+      raw.preventDefault();
+      const e = raw as Event & { scale?: number; rotation?: number };
+      const next = computeTrackpadTransform({
+        origScale: state.origScale,
+        origRotation: state.origRotation,
+        gestureScale: typeof e.scale === 'number' ? e.scale : 1,
+        gestureRotation: typeof e.rotation === 'number' ? e.rotation : 0,
+      });
+      apiRef.current.updateFlowerLive(state.id, next);
+    };
+    const onGestureEnd = (raw: Event) => {
+      if (!trackpadRef.current) return;
+      raw.preventDefault();
+      endTrackpad();
+    };
+    el.addEventListener('gesturestart', onGestureStart, { passive: false });
+    el.addEventListener('gesturechange', onGestureChange, { passive: false });
+    el.addEventListener('gestureend', onGestureEnd, { passive: false });
+    return () => {
+      el.removeEventListener('gesturestart', onGestureStart);
+      el.removeEventListener('gesturechange', onGestureChange);
+      el.removeEventListener('gestureend', onGestureEnd);
+      endTrackpad();
+    };
+  }, [endTrackpad, endWheel]);
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (!e.dataTransfer.types.includes('text/bloom-flower') && !e.dataTransfer.types.includes('text/plain')) return;
@@ -418,8 +501,8 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
           </div>
         </div>
 
-        {/* live feedback while two fingers scale & rotate the selected flower */}
-        {pinching && api.selectedFlower && (
+        {/* live feedback while two fingers or the trackpad scale & rotate the selected flower */}
+        {showAdjustBadge && api.selectedFlower && (
           <div className="gesture-badge glass-strong" role="status" aria-live="polite">
             <PixelIcon name="zoomIn" size={12} />
             <span>×{api.selectedFlower.scale.toFixed(2)}</span>

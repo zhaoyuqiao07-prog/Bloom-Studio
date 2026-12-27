@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   angleDeltaDeg,
+  applyWheelRotation,
   computePinchTransform,
+  computeTrackpadTransform,
   measureTwoPointers,
   type PinchTransformInput,
 } from '../../src/lib/gesture';
@@ -82,5 +84,54 @@ describe('two-finger gesture math', () => {
     expect(Number.isFinite(r.rotation)).toBe(true);
     expect(r.scale).toBeGreaterThanOrEqual(0.5);
     expect(r.scale).toBeLessThanOrEqual(2.4);
+  });
+});
+
+describe('desktop trackpad transforms', () => {
+  it('applies Safari gesture scale and rotation from the gesture start snapshot', () => {
+    const r = computeTrackpadTransform({
+      origScale: 1.2,
+      origRotation: 10,
+      gestureScale: 1.25,
+      gestureRotation: 35,
+    });
+    expect(r.scale).toBe(1.5);
+    expect(r.rotation).toBe(45);
+  });
+
+  it('clamps trackpad scale and rotation to the same panel range', () => {
+    expect(computeTrackpadTransform({ origScale: 1, origRotation: 0, gestureScale: 10, gestureRotation: 400 })).toEqual({
+      scale: 2.4,
+      rotation: 90,
+    });
+    expect(computeTrackpadTransform({ origScale: 1, origRotation: 0, gestureScale: 0.1, gestureRotation: -400 })).toEqual({
+      scale: 0.5,
+      rotation: -90,
+    });
+  });
+
+  it('handles missing or invalid gesture values safely', () => {
+    const r = computeTrackpadTransform({
+      origScale: 1,
+      origRotation: 12,
+      gestureScale: Number.NaN,
+      gestureRotation: Number.POSITIVE_INFINITY,
+    });
+    expect(r).toEqual({ scale: 1, rotation: 12 });
+  });
+
+  it('rotates clockwise for a rightward two-finger swipe and counter-clockwise for leftward', () => {
+    expect(applyWheelRotation(0, 20)).toBe(5);
+    expect(applyWheelRotation(0, -20)).toBe(-5);
+    // small trackpad deltas accumulate instead of rounding to zero
+    expect(applyWheelRotation(applyWheelRotation(applyWheelRotation(0, 1), 1), 1)).toBeCloseTo(0.75, 6);
+  });
+
+  it('caps a single wheel event and clamps the total rotation', () => {
+    expect(applyWheelRotation(0, 1000)).toBe(8);
+    expect(applyWheelRotation(0, -1000)).toBe(-8);
+    expect(applyWheelRotation(88, 100)).toBe(90);
+    expect(applyWheelRotation(-88, -100)).toBe(-90);
+    expect(applyWheelRotation(30, Number.NaN)).toBe(30);
   });
 });

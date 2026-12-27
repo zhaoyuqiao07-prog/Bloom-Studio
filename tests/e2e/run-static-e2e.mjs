@@ -350,6 +350,32 @@ async function main() {
     await cdp.waitFor(`document.querySelector('.layer-toggle')?.getAttribute('aria-checked') === 'true'`, 8000, 'blooms-over-paper on');
     console.log('✓ Studio edits applied (add flower, grand/ivory/silk, blooms-over-paper)');
 
+    // Desktop trackpad two-finger horizontal swipe (wheel deltaX) rotates the selected flower.
+    const readDesktopRotation = () =>
+      cdp.evaluate(`(() => {
+        const out = document.querySelectorAll('.inspector .control-label output')[1];
+        return out ? parseInt(out.textContent.replace(/[^0-9-]/g, ''), 10) : null;
+      })()`);
+    const rot0 = await readDesktopRotation();
+    assert(Number.isFinite(rot0), 'selected flower rotation should be readable on desktop');
+    await cdp.evaluate(`(() => {
+      const target = document.querySelector('.flower-anchor.is-selected') || document.querySelector('.flower-anchor');
+      target.dispatchEvent(new WheelEvent('wheel', { deltaX: 40, deltaY: 0, bubbles: true, cancelable: true }));
+    })()`);
+    await sleep(120);
+    const rot1 = await readDesktopRotation();
+    const trackpadBadge = await cdp.evaluate(`!!document.querySelector('.gesture-badge')`);
+    assert(Math.abs(rot1 - rot0) >= 6 && Math.abs(rot1 - rot0) <= 9, `trackpad horizontal swipe should rotate selected flower ~8° (${rot0}° → ${rot1}°)`);
+    assert(trackpadBadge, 'live scale/rotation badge should appear during trackpad adjust');
+    await sleep(450);
+    const trackpadBadgeAfter = await cdp.evaluate(`!!document.querySelector('.gesture-badge')`);
+    assert(!trackpadBadgeAfter, 'trackpad badge should disappear after wheel idle');
+    await cdp.click(`document.querySelector('.history-controls .icon-btn')`);
+    await sleep(150);
+    const rot2 = await readDesktopRotation();
+    assert(rot2 === rot0, `one undo should revert trackpad rotation (${rot1}° → ${rot2}°, expected ${rot0}°)`);
+    console.log(`✓ Desktop trackpad horizontal swipe rotates selected flower (${rot0}°→${rot1}°) and undoes in one step`);
+
     // 3. Message modal: offline AI generation + custom Chinese message + save.
     await cdp.click(`document.querySelector('.studio-finish-btn')`);
     await cdp.waitFor(`!!document.querySelector('.message-modal textarea')`, 15000, 'message modal');
@@ -459,6 +485,21 @@ async function main() {
     await cdp.send('Page.navigate', { url: `${base}/#/studio` });
     await cdp.waitFor(`document.querySelectorAll('.flower-card').length === 35`, 45000, 'mobile studio');
     await sleep(600);
+    // Mobile top bar shows the compact finish label so it never truncates on a phone.
+    const mobileFinish = await cdp.evaluate(`(() => {
+      const btn = document.querySelector('.studio-finish-btn');
+      const full = btn?.querySelector('.finish-label-full');
+      const short = btn?.querySelector('.finish-label-short');
+      if (!btn || !full || !short) return null;
+      const visible = (el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+      const r = btn.getBoundingClientRect();
+      return { full: visible(full), short: visible(short), text: short.textContent.trim(), right: r.right, vw: window.innerWidth };
+    })()`);
+    assert(
+      mobileFinish && mobileFinish.short && !mobileFinish.full && mobileFinish.text.length > 0 && !mobileFinish.text.includes('&') && mobileFinish.right <= mobileFinish.vw + 1,
+      `mobile finish button should show only the short label and fit the viewport: ${JSON.stringify(mobileFinish)}`,
+    );
+    console.log(`✓ Mobile finish button shows compact label "${mobileFinish.text}" without clipping`);
     const stemsBefore = await cdp.evaluate(`document.querySelectorAll('.flower-anchor.is-interactive').length`);
     await cdp.click(`document.querySelectorAll('.flower-card-btn')[0]`);
     await cdp.waitFor(

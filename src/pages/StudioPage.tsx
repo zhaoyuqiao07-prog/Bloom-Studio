@@ -242,7 +242,8 @@ export function StudioPage() {
             disabled={!canBloom}
             title={canBloom ? t('studio.finishHint') : t('studio.needFlower')}
           >
-            <span className="finish-label">{t('studio.finish')}</span>
+            <span className="finish-label finish-label-full">{t('studio.finish')}</span>
+            <span className="finish-label finish-label-short">{t('studio.finishShort')}</span>
             <PixelIcon name="arrowRight" size={15} />
           </button>
         </div>

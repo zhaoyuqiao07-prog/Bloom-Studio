@@ -335,6 +335,10 @@
   text-overflow: ellipsis;
 }
 
+.finish-label-short {
+  display: none;
+}
+
 /* mobile tabs are hidden on desktop */
 .mobile-tabs {
   display: none;
@@ -2232,6 +2236,14 @@
 
   .studio-finish-btn .finish-label {
     max-width: 11ch;
+  }
+
+  .studio-finish-btn .finish-label-full {
+    display: none;
+  }
+
+  .studio-finish-btn .finish-label-short {
+    display: inline;
   }
 
   .mobile-tabs {

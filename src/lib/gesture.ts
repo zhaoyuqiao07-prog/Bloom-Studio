@@ -46,6 +46,10 @@ export const GESTURE_ROTATION_MAX = 90;
 /** Below this span the pinch ratio becomes too noisy, so we clamp the reference span. */
 const MIN_REFERENCE_SPAN = 10;
 
+/** Trackpad two-finger horizontal swipe: degrees per pixel of wheel deltaX, capped per event. */
+export const WHEEL_ROTATE_FACTOR = 0.25;
+export const WHEEL_ROTATE_MAX_STEP = 8;
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
@@ -77,4 +81,49 @@ export function computePinchTransform(input: PinchTransformInput): PinchTransfor
   const rotation = clamp(Math.round(input.origRotation + angleDelta), rotationMin, rotationMax);
 
   return { scale, rotation, dist, angle, angleDelta };
+}
+
+export interface TrackpadTransformInput {
+  origScale: number;
+  origRotation: number;
+  /** Cumulative scale reported by Safari GestureEvent (1 = unchanged). */
+  gestureScale: number;
+  /** Cumulative rotation in degrees reported by Safari GestureEvent (clockwise positive). */
+  gestureRotation: number;
+  scaleMin?: number;
+  scaleMax?: number;
+  rotationMin?: number;
+  rotationMax?: number;
+}
+
+/** Desktop trackpad pinch + twist (Safari GestureEvent): cumulative values since gesturestart. */
+export function computeTrackpadTransform(input: TrackpadTransformInput): { scale: number; rotation: number } {
+  const gs = Number.isFinite(input.gestureScale) && input.gestureScale > 0 ? input.gestureScale : 1;
+  const gr = Number.isFinite(input.gestureRotation) ? input.gestureRotation : 0;
+  const scale = clamp(
+    Number((input.origScale * gs).toFixed(2)),
+    input.scaleMin ?? GESTURE_SCALE_MIN,
+    input.scaleMax ?? GESTURE_SCALE_MAX,
+  );
+  const rotation = clamp(
+    Math.round(input.origRotation + gr),
+    input.rotationMin ?? GESTURE_ROTATION_MIN,
+    input.rotationMax ?? GESTURE_ROTATION_MAX,
+  );
+  return { scale, rotation };
+}
+
+/**
+ * Trackpad two-finger horizontal swipe (wheel deltaX): accumulate fractional degrees so
+ * small per-event deltas are not lost to rounding, then clamp to the rotation range.
+ */
+export function applyWheelRotation(
+  currentRotation: number,
+  deltaX: number,
+  rotationMin = GESTURE_ROTATION_MIN,
+  rotationMax = GESTURE_ROTATION_MAX,
+): number {
+  if (!Number.isFinite(deltaX)) return clamp(currentRotation, rotationMin, rotationMax);
+  const step = clamp(deltaX * WHEEL_ROTATE_FACTOR, -WHEEL_ROTATE_MAX_STEP, WHEEL_ROTATE_MAX_STEP);
+  return clamp(currentRotation + step, rotationMin, rotationMax);
 }
