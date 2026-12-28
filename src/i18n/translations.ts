@@ -54,9 +54,8 @@ export const en: TranslationDict = {
   'home.step3Desc': 'Get a unique 3D flower QR code. Scan it to open the living gift page.',
   'home.qrKicker': 'The signature feature',
   'home.qrTitle': 'The QR code is the bouquet.',
-  'home.qrDesc':
-    'Not a flower picture next to a QR code. The actual arrangement — every dark module, finder pattern and timing line — is built from 3D voxel flower tiles and verified by a real decoder.',
-  'home.qrPoint1': 'A genuine QR matrix, verified by a real QR decoder',
+  
+  'home.qrPoint1': 'QR matrix verified by a real QR decoder',
   'home.qrPoint2': 'Flowers, leaves and roses rise from each dark module',
   'home.qrPoint3': 'Rotate, zoom and pan — then snap back to the scan-ready top view',
   'home.qrCta': 'Make yours bloom',
@@ -375,18 +374,16 @@ export const zh: TranslationDict = {
   'home.step3Title': '绽放与分享',
   'home.step3Desc': '获得专属 3D 花朵二维码，扫码即可打开会呼吸的礼物页面。',
   'home.qrKicker': '招牌功能',
-  'home.qrTitle': '二维码本身，就是那束花。',
-  'home.qrDesc':
-    '不是二维码旁边摆一张花的图片。每一个深色模块、定位图案与计时线，都由 3D 体素花砖真实搭建，并通过真正的解码器校验。',
-  'home.qrPoint1': '真正的 QR 矩阵，经真实二维码解码器验证',
+  'home.qrTitle': '用二维码赠送花束',
+ 
+  'home.qrPoint1': '经二维码解码器验证',
   'home.qrPoint2': '每块深色模块上都生长着花朵、叶片与玫瑰',
   'home.qrPoint3': '可旋转、缩放、平移，一键回到可扫描的俯视角',
   'home.qrCta': '让我的花束绽放',
   'home.qrDemo': '实时预览 · 俯视角',
   'home.galleryKicker': '来自花材库',
-  'home.galleryTitle': '三十五个小小角色，全部逐像素绘制。',
-  'home.gallerySub': '每一朵花都有独立的轮廓、明暗、配色与双语小故事。',
-  'home.footerNote': '用像素、花瓣，以及一枚货真价实的二维码编码器做成。',
+  'home.galleryTitle': '三十五个小小角色',
+  'home.footerNote': '用像素、花瓣，以及二维码编码器做成。',
   'home.footerRights': 'BLOOM STUDIO · 像素花艺工作室',
 
   'studio.title': '花艺工作台',
@@ -439,7 +436,7 @@ export const zh: TranslationDict = {
   'studio.finish': '完成并绽放',
   'studio.finishShort': '完成',
   'studio.finishHint': '写留言，生成专属二维码',
-  'studio.needFlower': '至少添加一朵花才能绽放哦。',
+  'studio.needFlower': '至少添加一朵花哦。',
   'studio.canvasHint': '拖动移动 · 双指捏合缩放、旋转',
   'studio.gestureNote': '小提示：在画布上直接用双指捏合、旋转一朵花，即可缩放并调整角度。',
   'studio.undo': '撤销',
@@ -549,7 +546,7 @@ export const zh: TranslationDict = {
 
   'result.kicker': '扫码绽放 · SCAN TO BLOOM',
   'result.title': '你的花束，正在绽放。',
-  'result.sub': '每个深色模块都是一块体素花砖。请用可扫描的俯视角，或直接分享礼物链接。',
+  'result.sub': '每个深色模块都是一块花砖。请用可扫描的俯视角，或直接分享礼物链接。',
   'result.verified': '二维码解码校验通过',
   'result.verifying': '正在校验二维码…',
   'result.invalid': '二维码校验失败',
