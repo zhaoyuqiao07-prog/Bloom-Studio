@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useI18n } from '../i18n/I18nContext';
-import { SiteFooter, SiteHeader } from '../components/SiteHeader';
+import { SiteHeader } from '../components/SiteHeader';
 import { FloatingPetals } from '../components/FloatingPetals';
 import { PixelIcon, type IconName } from '../components/PixelIcon';
 import { ScaledStage } from '../components/ScaledStage';
@@ -136,7 +136,6 @@ export function HomePage() {
                 </span>
                 <span className="hero-tag-text">
                   <strong>{t('home.heroScan')}</strong>
-                  <small>{t('home.heroCaption')}</small>
                 </span>
               </div>
             </div>
@@ -336,15 +335,12 @@ export function HomePage() {
               <PixelIcon name="sparkle" size={14} /> {t('home.brand.tagline')}
             </span>
             <h2 className="section-title">{lang === 'zh' ? '准备好送出一份会绽放的心意了吗？' : 'Ready to send something that blooms?'}</h2>
-            <p className="section-sub">{t('home.heroCaption')}</p>
             <Link to="/studio" className="pixel-btn pixel-btn-primary pixel-btn-lg">
               {t('home.ctaPrimary')} <PixelIcon name="arrowRight" size={16} />
             </Link>
           </div>
         </section>
       </main>
-
-      <SiteFooter />
     </div>
   );
 }

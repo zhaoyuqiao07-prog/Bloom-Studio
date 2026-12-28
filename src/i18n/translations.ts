@@ -30,7 +30,6 @@ export const en: TranslationDict = {
   'home.stat3': '100% scannable',
   'home.heroCardLabel': 'Fresh from the studio',
   'home.heroScan': 'SCAN TO BLOOM',
-  'home.heroCaption': 'A real QR code, arranged as a 3D bouquet.',
   'home.featuresKicker': 'More than a bouquet builder',
   'home.featuresTitle': 'A florist’s desk, reimagined in pixels.',
   'home.featuresSub':
@@ -350,7 +349,6 @@ export const zh: TranslationDict = {
   'home.stat3': '100% 可扫描',
   'home.heroCardLabel': '工作室新作',
   'home.heroScan': '扫码绽放',
-  'home.heroCaption': '一枚真正的二维码，也是一束 3D 花。',
   'home.featuresKicker': '不止是花束生成器',
   'home.featuresTitle': '一张花艺工作台，被重新画成了像素。',
   'home.featuresSub':
