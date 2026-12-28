@@ -17,7 +17,7 @@ import { STATIC_MODE } from '../lib/selfContained';
 const GALLERY_IDS = ['rose', 'peony', 'tulip', 'sunflower', 'hydrangea', 'dahlia', 'orchid', 'delphinium', 'anemone', 'babysbreath', 'eucalyptus', 'fern'];
 
 export function HomePage() {
-  const { t, tx, lang } = useI18n();
+  const { t, has, tx, lang } = useI18n();
   const starter = useMemo(() => createStarterDesign(), []);
   const qrPayload = useMemo(
     () => (STATIC_MODE ? `${window.location.origin}/#/studio` : `${window.location.origin}/studio`),
@@ -224,7 +224,7 @@ export function HomePage() {
               <PixelIcon name="cube" size={14} /> {t('home.qrKicker')}
             </span>
             <h2 className="section-title">{t('home.qrTitle')}</h2>
-            <p className="section-sub">{t('home.qrDesc')}</p>
+            {has('home.qrDesc') && <p className="section-sub">{t('home.qrDesc')}</p>}
             <ul className="scan-points">
               {[t('home.qrPoint1'), t('home.qrPoint2'), t('home.qrPoint3')].map((point) => (
                 <li key={point}>
@@ -292,7 +292,7 @@ export function HomePage() {
               <PixelIcon name="flower" size={14} /> {t('home.galleryKicker')}
             </span>
             <h2 className="section-title">{t('home.galleryTitle')}</h2>
-            <p className="section-sub">{t('home.gallerySub')}</p>
+            {has('home.gallerySub') && <p className="section-sub">{t('home.gallerySub')}</p>}
           </div>
           <div className="gallery-grid">
             {GALLERY_IDS.map((id, i) => {

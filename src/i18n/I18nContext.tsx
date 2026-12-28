@@ -9,6 +9,7 @@ interface I18nValue {
   setLang: (lang: Language) => void;
   toggleLang: () => void;
   t: (key: string, vars?: Record<string, string | number>) => string;
+  has: (key: string) => boolean;
   tx: (text: LocalizedText) => string;
 }
 
@@ -54,7 +55,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const tx = useCallback((text: LocalizedText) => text[lang] ?? text.en, [lang]);
 
-  const value = useMemo<I18nValue>(() => ({ lang, setLang, toggleLang, t, tx }), [lang, setLang, toggleLang, t, tx]);
+  const has = useCallback((key: string) => Boolean(dictionaries[lang][key]), [lang]);
+
+  const value = useMemo<I18nValue>(() => ({ lang, setLang, toggleLang, t, has, tx }), [lang, setLang, toggleLang, t, has, tx]);
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

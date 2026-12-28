@@ -10,6 +10,7 @@
     "dev:server": "tsx watch server/index.ts",
     "build": "tsc --noEmit && vite build",
     "build:static": "vite build --config vite.static.config.ts && cp dist-static/index.html outputs/bloom-studio-netlify.html",
+    "build:docs": "npm run build:static && mkdir -p docs && cp outputs/bloom-studio-netlify.html docs/index.html && touch docs/.nojekyll",
     "start": "NODE_ENV=production tsx server/index.ts",
     "preview": "vite preview",
     "test": "vitest run --config vitest.config.ts",

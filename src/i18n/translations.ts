@@ -62,7 +62,6 @@ export const en: TranslationDict = {
   'home.qrDemo': 'Live preview · top view',
   'home.galleryKicker': 'From the flower library',
   'home.galleryTitle': 'Thirty-five little characters, all drawn pixel by pixel.',
-  'home.gallerySub': 'Every bloom has its own silhouette, shading, colour range and bilingual story.',
   'home.footerNote': 'Crafted with pixels, petals and a very real QR encoder.',
   'home.footerRights': 'BLOOM STUDIO · A pixel flower atelier',
 

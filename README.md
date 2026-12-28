@@ -4,6 +4,10 @@
 
 https://bloomstudiopixelbouquet.netlify.app
 
+Live demo (GitHub Pages): https://zhaoyuqiao07-prog.github.io/Bloom-Studio/
+
+The live demo is served from the prebuilt single-file static site in `docs/index.html` (GitHub Pages source: `main` branch `/docs` folder). Rebuild it with `npm run build:docs` whenever copy or code changes.
+
 A working bilingual pixel-art flower studio. Arrange bouquets from 35 individually drawn pixel flowers, choose wrapping paper and ribbon, write or generate a message, and turn the bouquet into a genuinely scannable **SCAN TO BLOOM** 3D voxel-flower QR code. Scanning it opens a public gift page that reconstructs the **original saved bouquet** in 3D, rather than a generic model.
 
 ## Quick Start
