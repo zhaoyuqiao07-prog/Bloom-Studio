@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import type { SavedBouquet, ViewMode } from '../lib/types';
+import type { SavedBouquet } from '../lib/types';
 import { FLOWER_MAP, defaultColorId } from '../data/flowers';
 import { SIZE_MAP } from '../data/options';
 import { useI18n } from '../i18n/I18nContext';
@@ -13,6 +13,8 @@ import { FlowerLibrary } from '../components/studio/FlowerLibrary';
 import { StudioCanvas } from '../components/studio/StudioCanvas';
 import { RightPanel } from '../components/studio/RightPanel';
 import { MessageModal } from '../components/studio/MessageModal';
+import { GuideModal } from '../components/studio/GuideModal';
+import { Preview3DModal } from '../components/studio/Preview3DModal';
 
 type MobileTab = 'library' | 'canvas' | 'style';
 
@@ -26,10 +28,17 @@ export function StudioPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const api = useBouquetStudio();
-  const [view, setView] = useState<ViewMode>('front');
   const [zoom, setZoom] = useState(1);
   const [mobileTab, setMobileTab] = useState<MobileTab>('canvas');
   const [messageOpen, setMessageOpen] = useState(false);
+  const [preview3dOpen, setPreview3dOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(() => {
+    try {
+      return sessionStorage.getItem('bloom-studio-guide-v1') !== '1';
+    } catch {
+      return true;
+    }
+  });
   const [chosenColors, setChosenColors] = useState<Record<string, string>>({});
   const [draggingSpecies, setDraggingSpecies] = useState<string | null>(null);
   const restoredToastShown = useRef(false);
@@ -108,7 +117,7 @@ export function StudioPage() {
   // Keyboard shortcuts for the studio
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (messageOpen) return;
+      if (messageOpen || guideOpen || preview3dOpen) return;
       const target = e.target as HTMLElement | null;
       const typing =
         !!target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
@@ -174,7 +183,7 @@ export function StudioPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [api, messageOpen, handleUndo, handleRedo, toast, t]);
+  }, [api, messageOpen, guideOpen, preview3dOpen, handleUndo, handleRedo, toast, t]);
 
   const handleSaved = useCallback(
     (bouquet: SavedBouquet) => {
@@ -183,6 +192,15 @@ export function StudioPage() {
     },
     [navigate],
   );
+
+  const closeGuide = useCallback(() => {
+    setGuideOpen(false);
+    try {
+      sessionStorage.setItem('bloom-studio-guide-v1', '1');
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const count = api.design.flowers.length;
   const sizeName = t(`size.${api.design.size}.name`);
@@ -234,6 +252,26 @@ export function StudioPage() {
               <PixelIcon name="redo" size={17} />
             </button>
           </div>
+          <button
+            type="button"
+            className="glass-chip studio-tool-btn studio-preview-btn"
+            onClick={() => setPreview3dOpen(true)}
+            aria-label={t('studio.preview3d')}
+            title={t('studio.preview3d')}
+          >
+            <PixelIcon name="cube" size={16} />
+            <span className="studio-tool-label">{t('studio.preview3d')}</span>
+          </button>
+          <button
+            type="button"
+            className="glass-chip studio-tool-btn studio-guide-btn"
+            onClick={() => setGuideOpen(true)}
+            aria-label={t('studio.guide')}
+            title={t('studio.guide')}
+          >
+            <PixelIcon name="help" size={16} />
+            <span className="studio-tool-label">{t('studio.guide')}</span>
+          </button>
           <LanguageToggle />
           <button
             type="button"
@@ -280,8 +318,6 @@ export function StudioPage() {
         <div className={`studio-col canvas-col ${mobileTab === 'canvas' ? 'is-mobile-active' : ''}`}>
           <StudioCanvas
             api={api}
-            view={view}
-            onViewChange={setView}
             zoom={zoom}
             onZoomChange={setZoom}
             draggingSpecies={draggingSpecies ? tx(FLOWER_MAP[draggingSpecies]?.name ?? { en: draggingSpecies, zh: draggingSpecies }) : null}
@@ -295,6 +331,8 @@ export function StudioPage() {
       </main>
 
       <MessageModal open={messageOpen} design={api.design} onClose={() => setMessageOpen(false)} onSaved={handleSaved} />
+      <Preview3DModal open={preview3dOpen} design={api.design} onClose={() => setPreview3dOpen(false)} />
+      <GuideModal open={guideOpen} onClose={closeGuide} />
     </div>
   );
 }

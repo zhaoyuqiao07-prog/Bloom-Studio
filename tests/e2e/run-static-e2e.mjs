@@ -26,6 +26,14 @@ function assert(cond, message) {
   if (!cond) throw new Error(`Assertion failed: ${message}`);
 }
 
+async function dismissGuideIfOpen(cdp) {
+  const open = await cdp.evaluate(`!!document.querySelector('.guide-modal')`);
+  if (open) {
+    await cdp.evaluate(`document.querySelector('.guide-start')?.click()`);
+    await sleep(320);
+  }
+}
+
 async function freePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -333,6 +341,43 @@ async function main() {
     // 2. Studio loads with 35 species and starter bouquet.
     await cdp.send('Page.navigate', { url: `${base}/#/studio` });
     await cdp.waitFor(`document.querySelectorAll('.flower-card').length === 35`, 45000, '35 flower cards');
+
+    // 2a. Overall guide auto-opens on first studio entry, bilingual, dismissible, reopenable.
+    await cdp.waitFor(`!!document.querySelector('.guide-modal')`, 10000, 'overall guide modal auto-opens');
+    const guideInfo = await cdp.evaluate(`(() => {
+      const m = document.querySelector('.guide-modal');
+      return { sections: m.querySelectorAll('.guide-section').length, text: m.textContent };
+    })()`);
+    assert(guideInfo.sections >= 7, `guide should have 7+ sections, got ${guideInfo.sections}`);
+    assert(
+      /change flowers/i.test(guideInfo.text) && /wrapping paper/i.test(guideInfo.text) && /ribbon/i.test(guideInfo.text),
+      'en guide should cover flowers / paper / ribbon',
+    );
+    await cdp.click(`document.querySelector('.guide-start')`);
+    await cdp.waitFor(`!document.querySelector('.guide-modal')`, 6000, 'guide dismissed');
+    // Top-right guide button reopens it; close again.
+    await cdp.click(`document.querySelector('.studio-guide-btn')`);
+    await cdp.waitFor(`!!document.querySelector('.guide-modal')`, 6000, 'guide reopened from top-right');
+    await cdp.click(`document.querySelector('.guide-modal .modal-close')`);
+    await cdp.waitFor(`!document.querySelector('.guide-modal')`, 6000, 'guide closed again');
+    // The same guide is bilingual: switching to 中文 shows the Chinese copy.
+    await cdp.click(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === '中文')`);
+    await cdp.waitFor(`document.documentElement.lang === 'zh-CN'`, 5000, 'zh language for guide');
+    await cdp.click(`document.querySelector('.studio-guide-btn')`);
+    await cdp.waitFor(`!!document.querySelector('.guide-modal')`, 6000, 'guide reopened in zh');
+    const zhGuideText = await cdp.evaluate(`document.querySelector('.guide-modal')?.textContent || ''`);
+    assert(zhGuideText.includes('换花') && zhGuideText.includes('换包装纸') && zhGuideText.includes('换丝带'), 'zh guide should cover 换花 / 换包装纸 / 换丝带');
+    await cdp.click(`document.querySelector('.guide-modal .modal-close')`);
+    await cdp.waitFor(`!document.querySelector('.guide-modal')`, 6000, 'zh guide closed');
+    await cdp.click(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'EN')`);
+    await cdp.waitFor(`document.documentElement.lang === 'en'`, 5000, 'back to EN after guide check');
+    console.log('✓ Overall guide auto-opens, is bilingual with 7 sections, and can be dismissed / reopened');
+
+    // 2b. Front / Side / Top view switcher is removed from studio canvas.
+    const viewSwitchCount = await cdp.evaluate(`document.querySelectorAll('.view-switch').length`);
+    assert(viewSwitchCount === 0, `studio should not render view switcher, got ${viewSwitchCount}`);
+    console.log('✓ Studio canvas has no Front / Side / Top view switcher');
+
     const stemCount = await cdp.evaluate(`document.querySelectorAll('.flower-anchor').length`);
     assert(stemCount >= 7, `starter bouquet should have stems, got ${stemCount}`);
     console.log(`✓ Studio has 35 species, starter bouquet has ${stemCount} flowers`);
@@ -349,6 +394,53 @@ async function main() {
     await cdp.click(`document.querySelector('.layer-toggle')`);
     await cdp.waitFor(`document.querySelector('.layer-toggle')?.getAttribute('aria-checked') === 'true'`, 8000, 'blooms-over-paper on');
     console.log('✓ Studio edits applied (add flower, grand/ivory/silk, blooms-over-paper)');
+
+    // 2c. Selected-flower quick controls appear at the canvas corners without opening another panel.
+    const quickInfo = await cdp.evaluate(`(() => {
+      const left = document.querySelector('.flower-quick-left');
+      const right = document.querySelector('.flower-quick-right');
+      return {
+        left: left ? left.querySelectorAll('.icon-btn').length : 0,
+        right: right ? right.querySelectorAll('.icon-btn').length : 0,
+        total: document.querySelectorAll('.flower-quick-bar .icon-btn').length,
+      };
+    })()`);
+    assert(quickInfo.left === 3 && quickInfo.right === 5, `quick controls should be 3 left + 5 right, got ${JSON.stringify(quickInfo)}`);
+    const readQuickState = () =>
+      cdp.evaluate(`(() => {
+        const outs = Array.from(document.querySelectorAll('.inspector .control-label output')).map((o) => o.textContent.trim());
+        return { scale: outs[0] || '', angle: outs[1] || '', depth: outs[2] || '' };
+      })()`);
+    const q0 = await readQuickState();
+    await cdp.click(`document.querySelector('.quick-zoom-in')`);
+    await sleep(120);
+    const q1 = await readQuickState();
+    assert(q1.scale !== q0.scale, `quick zoom-in should enlarge flower (${q0.scale} → ${q1.scale})`);
+    await cdp.click(`document.querySelector('.quick-zoom-out')`);
+    await sleep(120);
+    const q2 = await readQuickState();
+    assert(q2.scale === q0.scale, `quick zoom-out should restore scale (${q1.scale} → ${q2.scale})`);
+    await cdp.click(`document.querySelector('.quick-rotate-right')`);
+    await sleep(120);
+    const q3 = await readQuickState();
+    assert(q3.angle !== q0.angle, `quick rotate-right should change angle (${q0.angle} → ${q3.angle})`);
+    await cdp.click(`document.querySelector('.quick-rotate-left')`);
+    await sleep(120);
+    const q4 = await readQuickState();
+    assert(q4.angle === q0.angle, `quick rotate-left should restore angle (${q3.angle} → ${q4.angle})`);
+    await cdp.click(`document.querySelector('.quick-send-back')`);
+    await sleep(120);
+    const q5 = await readQuickState();
+    assert(q5.depth.startsWith('1 /'), `quick send-back should move flower to back layer, got ${q5.depth}`);
+    await cdp.click(`document.querySelector('.quick-bring-front')`);
+    await sleep(120);
+    const q6 = await readQuickState();
+    assert(q6.depth.startsWith(`${stemCount + 1} /`), `quick bring-front should move flower to front layer, got ${q6.depth}`);
+    await cdp.click(`document.querySelector('.quick-blooms-over-paper')`);
+    await cdp.waitFor(`document.querySelector('.quick-blooms-over-paper')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.bloom-overlay-layer')`, 8000, 'quick blooms-over-paper off');
+    await cdp.click(`document.querySelector('.quick-blooms-over-paper')`);
+    await cdp.waitFor(`document.querySelector('.quick-blooms-over-paper')?.getAttribute('aria-pressed') === 'true' && !!document.querySelector('.bloom-overlay-layer')`, 8000, 'quick blooms-over-paper on');
+    console.log('✓ Selected-flower quick controls zoom, rotate, reorder and toggle blooms-over-paper in place');
 
     // Desktop trackpad two-finger horizontal swipe (wheel deltaX) rotates the selected flower.
     const readDesktopRotation = () =>
@@ -375,6 +467,43 @@ async function main() {
     const rot2 = await readDesktopRotation();
     assert(rot2 === rot0, `one undo should revert trackpad rotation (${rot1}° → ${rot2}°, expected ${rot0}°)`);
     console.log(`✓ Desktop trackpad horizontal swipe rotates selected flower (${rot0}°→${rot1}°) and undoes in one step`);
+
+    // Quick remove button deletes the selected flower and can be undone in one step.
+    const stemSelector = `.flower-anchor:not(.bloom-overlay-anchor)`;
+    const quickRemoveInfo = await cdp.evaluate(`(() => {
+      const btn = document.querySelector('.quick-remove');
+      return { hasBtn: !!btn, disabled: btn?.disabled, selected: !!document.querySelector('.flower-anchor.is-selected'), count: document.querySelectorAll('${stemSelector}').length };
+    })()`);
+    await cdp.click(`document.querySelector('.quick-remove')`);
+    await sleep(500);
+    const afterQuickRemove = await cdp.evaluate(`document.querySelectorAll('${stemSelector}').length`);
+    assert(
+      afterQuickRemove === stemCount,
+      `quick remove should delete selected flower (before=${JSON.stringify(quickRemoveInfo)}, after=${afterQuickRemove}, expected=${stemCount})`,
+    );
+    await cdp.click(`document.querySelector('.history-controls .icon-btn')`);
+    await cdp.waitFor(`document.querySelectorAll('${stemSelector}').length === ${stemCount + 1}`, 8000, 'undo restores quick-removed flower');
+    console.log('✓ Quick remove button deletes the selected flower (one-step undo restores it)');
+
+    // 2d. 3D Pixel button previews the current bouquet as the gift-page 3D sculpture.
+    await cdp.click(`document.querySelector('.studio-preview-btn')`);
+    await cdp.waitFor(`!!document.querySelector('.preview3d-modal canvas')`, 15000, '3D Pixel preview canvas');
+    const previewInfo = await cdp.evaluate(`(() => {
+      const m = document.querySelector('.preview3d-modal');
+      return {
+        controls: m.querySelectorAll('.preview3d-controls button').length,
+        title: m.querySelector('h2')?.textContent || '',
+      };
+    })()`);
+    assert(previewInfo.controls >= 4 && previewInfo.title.length > 0, `3D Pixel preview should render controls and title, got ${JSON.stringify(previewInfo)}`);
+    await cdp.click(`document.querySelector('.preview3d-modal .modal-close')`);
+    let previewStillOpen = true;
+    for (let i = 0; i < 100 && previewStillOpen; i++) {
+      await sleep(250);
+      previewStillOpen = await cdp.evaluate(`!!document.querySelector('.preview3d-modal')`);
+    }
+    assert(!previewStillOpen, '3D Pixel preview should close after clicking its close button');
+    console.log(`✓ 3D Pixel preview renders the live bouquet sculpture ("${previewInfo.title}")`);
 
     // 3. Message modal: offline AI generation + custom Chinese message + save.
     await cdp.click(`document.querySelector('.studio-finish-btn')`);
@@ -484,6 +613,7 @@ async function main() {
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await cdp.send('Page.navigate', { url: `${base}/#/studio` });
     await cdp.waitFor(`document.querySelectorAll('.flower-card').length === 35`, 45000, 'mobile studio');
+    await dismissGuideIfOpen(cdp);
     await sleep(600);
     // Mobile top bar shows the compact finish label so it never truncates on a phone.
     const mobileFinish = await cdp.evaluate(`(() => {
@@ -508,6 +638,21 @@ async function main() {
       'selected flower added on mobile',
     );
     await sleep(500);
+
+    const mobileQuick = await cdp.evaluate(`(() => {
+      const bars = Array.from(document.querySelectorAll('.flower-quick-bar'));
+      if (bars.length < 2) return { count: bars.length };
+      return {
+        count: bars.length,
+        buttons: document.querySelectorAll('.flower-quick-bar .icon-btn').length,
+        inViewport: bars.every((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.left >= -1 && r.right <= window.innerWidth + 1; }),
+      };
+    })()`);
+    assert(
+      mobileQuick.count === 2 && mobileQuick.buttons === 8 && mobileQuick.inViewport,
+      `mobile quick controls should appear on the canvas within the viewport: ${JSON.stringify(mobileQuick)}`,
+    );
+    console.log('✓ Mobile selected-flower quick controls appear on the canvas without switching panels');
 
     const readSelected = () =>
       cdp.evaluate(`(() => {

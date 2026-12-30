@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import type { ViewMode } from '../../lib/types';
 import { useI18n } from '../../i18n/I18nContext';
+import { useToast } from '../Toast';
 import type { BouquetStudioApi } from '../../hooks/useBouquetStudio';
 import {
   applyWheelRotation,
@@ -16,19 +16,11 @@ import { PixelIcon } from '../PixelIcon';
 
 interface StudioCanvasProps {
   api: BouquetStudioApi;
-  view: ViewMode;
-  onViewChange: (view: ViewMode) => void;
   zoom: number;
   onZoomChange: (zoom: number) => void;
   draggingSpecies: string | null;
   onDropSpecies: (speciesId: string, logicalX: number, logicalY: number) => void;
 }
-
-const VIEW_TRANSFORM: Record<ViewMode, string> = {
-  front: 'rotateX(0deg) rotateY(0deg) scale(1)',
-  side: 'perspective(1400px) rotateY(-24deg) rotateX(5deg) scale(0.95)',
-  top: 'perspective(1500px) rotateX(46deg) rotateZ(0deg) scale(0.95) translateY(18px)',
-};
 
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 1.8;
@@ -68,8 +60,9 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, draggingSpecies, onDropSpecies }: StudioCanvasProps) {
+export function StudioCanvas({ api, zoom, onZoomChange, draggingSpecies, onDropSpecies }: StudioCanvasProps) {
   const { t } = useI18n();
+  const { toast } = useToast();
   const frameRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef(api);
@@ -329,7 +322,7 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
       const horizontal = !e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 0.01;
       if (!pinch && !horizontal) return;
       const target = e.target as Element | null;
-      if (target?.closest?.('.canvas-controls')) return;
+      if (target?.closest?.('.canvas-controls, .flower-quick-bar')) return;
       const anchor = target?.closest?.('.flower-anchor') as HTMLElement | null;
       const flowerId = anchor?.dataset.flowerId ?? apiRef.current.selectedId;
       if (!flowerId) return;
@@ -374,7 +367,7 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
     const onGestureStart = (raw: Event) => {
       if (!isDesktopPointer() || gestureRef.current || trackpadRef.current) return;
       const target = raw.target as Element | null;
-      if (target?.closest?.('.canvas-controls')) return;
+      if (target?.closest?.('.canvas-controls, .flower-quick-bar')) return;
       const anchor = target?.closest?.('.flower-anchor') as HTMLElement | null;
       const flowerId = anchor?.dataset.flowerId ?? apiRef.current.selectedId;
       if (!flowerId) return;
@@ -444,11 +437,23 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
 
   const zoomBy = (delta: number) => onZoomChange(clamp(Number((zoom + delta).toFixed(2)), ZOOM_MIN, ZOOM_MAX));
 
+  /** Nudge the selected flower via the on-canvas quick buttons (each click is one undoable step). */
+  const adjustSelected = (patch: { scale?: number; rotation?: number }) => {
+    const f = api.selectedFlower;
+    if (!f) return;
+    api.updateFlower(f.id, {
+      scale: patch.scale !== undefined ? clamp(Number((f.scale + patch.scale).toFixed(2)), 0.5, 2.4) : f.scale,
+      rotation: patch.rotation !== undefined ? clamp(f.rotation + patch.rotation, -90, 90) : f.rotation,
+    });
+  };
+
+  const selected = api.selectedFlower;
+
   return (
     <section className="canvas-column" aria-label={t('aria.flowerCanvas')}>
       <div
         ref={frameRef}
-        className={`studio-canvas-frame glass ${dragOver ? 'is-dragover' : ''} ${draggingId ? 'is-dragging' : ''} ${pinching ? 'is-pinching' : ''} ${view !== 'front' ? 'is-tilted' : ''}`}
+        className={`studio-canvas-frame glass ${dragOver ? 'is-dragover' : ''} ${draggingId ? 'is-dragging' : ''} ${pinching ? 'is-pinching' : ''}`}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -463,31 +468,16 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
         >
           <div
             ref={stageRef}
-            className={`studio-view view-${view}`}
-            style={{ transform: `scale(${zoom}) ${VIEW_TRANSFORM[view]}` }}
+            className="studio-view"
+            style={{ transform: `scale(${zoom})` }}
             onPointerDownCapture={handleStagePointerDownCapture}
           >
             <BouquetArtwork design={api.design} selectedId={api.selectedId} interactive />
           </div>
         </div>
 
-        {/* view + zoom controls */}
+        {/* canvas zoom controls (top center) */}
         <div className="canvas-controls glass-strong" onPointerDown={(e) => e.stopPropagation()}>
-          <div className="view-switch" role="group" aria-label={t('studio.view')}>
-            {(['front', 'side', 'top'] as ViewMode[]).map((v) => (
-              <button
-                key={v}
-                type="button"
-                className={`view-btn ${view === v ? 'is-active' : ''}`}
-                onClick={() => onViewChange(v)}
-                aria-pressed={view === v}
-              >
-                {v === 'top' && <PixelIcon name="top" size={12} />}
-                {t(`studio.view.${v}`)}
-              </button>
-            ))}
-          </div>
-          <span className="control-divider" aria-hidden="true" />
           <div className="zoom-controls">
             <button type="button" className="icon-btn icon-btn-sm" onClick={() => zoomBy(-0.1)} aria-label={t('studio.zoomOut')} title={t('studio.zoomOut')}>
               <PixelIcon name="minus" size={13} />
@@ -500,6 +490,100 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
             </button>
           </div>
         </div>
+
+        {/* Selected flower quick controls: top-left = scale & delete, top-right = rotate & layer */}
+        {selected && !dragOver && (
+          <>
+            <div className="flower-quick-bar flower-quick-left glass-strong" role="toolbar" aria-label={t('studio.selected')} onPointerDown={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm quick-zoom-in"
+                onClick={() => adjustSelected({ scale: 0.1 })}
+                aria-label={t('studio.quick.zoomIn')}
+                title={t('studio.quick.zoomIn')}
+                disabled={selected.scale >= 2.4}
+              >
+                <PixelIcon name="zoomIn" size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm quick-zoom-out"
+                onClick={() => adjustSelected({ scale: -0.1 })}
+                aria-label={t('studio.quick.zoomOut')}
+                title={t('studio.quick.zoomOut')}
+                disabled={selected.scale <= 0.5}
+              >
+                <PixelIcon name="zoomOut" size={15} />
+              </button>
+              <span className="quick-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm quick-remove"
+                onClick={() => {
+                  api.removeFlower(selected.id);
+                  toast(t('studio.toast.removed'), 'info');
+                }}
+                aria-label={t('studio.quick.remove')}
+                title={t('studio.quick.remove')}
+              >
+                <PixelIcon name="trash" size={15} />
+              </button>
+            </div>
+
+            <div className="flower-quick-bar flower-quick-right glass-strong" role="toolbar" aria-label={t('studio.guide.sectionControls')} onPointerDown={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm quick-rotate-left"
+                onClick={() => adjustSelected({ rotation: -10 })}
+                aria-label={t('studio.quick.rotateLeft')}
+                title={t('studio.quick.rotateLeft')}
+                disabled={selected.rotation <= -90}
+              >
+                <PixelIcon name="rotateLeft" size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm quick-rotate-right"
+                onClick={() => adjustSelected({ rotation: 10 })}
+                aria-label={t('studio.quick.rotateRight')}
+                title={t('studio.quick.rotateRight')}
+                disabled={selected.rotation >= 90}
+              >
+                <PixelIcon name="rotate" size={15} />
+              </button>
+              <span className="quick-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm quick-send-back"
+                onClick={() => api.reorderFlower(selected.id, 'back')}
+                aria-label={t('studio.quick.sendBack')}
+                title={t('studio.quick.sendBack')}
+              >
+                <PixelIcon name="layersDown" size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm quick-bring-front"
+                onClick={() => api.reorderFlower(selected.id, 'front')}
+                aria-label={t('studio.quick.bringFront')}
+                title={t('studio.quick.bringFront')}
+              >
+                <PixelIcon name="layersUp" size={15} />
+              </button>
+              <span className="quick-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className={`icon-btn icon-btn-sm quick-blooms-over-paper ${api.design.bloomsOverPaper ? 'is-on' : ''}`}
+                onClick={() => api.setBloomsOverPaper(!api.design.bloomsOverPaper)}
+                aria-label={t('studio.quick.bloomsOverPaper')}
+                title={t('studio.quick.bloomsOverPaper')}
+                aria-pressed={api.design.bloomsOverPaper === true}
+              >
+                <PixelIcon name="flower" size={15} />
+              </button>
+            </div>
+          </>
+        )}
 
         {/* live feedback while two fingers or the trackpad scale & rotate the selected flower */}
         {showAdjustBadge && api.selectedFlower && (
@@ -515,9 +599,7 @@ export function StudioCanvas({ api, view, onViewChange, zoom, onZoomChange, drag
         {/* status chip */}
         <div className="canvas-status glass-strong">
           <span className="status-dot" />
-          {view === 'front' && t(`size.${api.design.size}.name`)}
-          {view === 'side' && `${t('studio.view.side')} · ${t(`size.${api.design.size}.name`)}`}
-          {view === 'top' && `${t('studio.view.top')} · ${t(`size.${api.design.size}.name`)}`}
+          {t(`size.${api.design.size}.name`)}
           <span className="status-sep">·</span>
           {api.design.flowers.length === 0 ? t('studio.noFlowers') : t('studio.totalFlowers', { count: api.design.flowers.length })}
         </div>
