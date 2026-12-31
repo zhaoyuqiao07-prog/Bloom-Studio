@@ -519,13 +519,22 @@ async function main() {
     assert(wrapFrontFill.length > 0, 'wrapping preview renders paper/ribbon rects');
     console.log('✓ Size, paper and ribbon switching updates live preview');
 
-    // (h) Blooms-over-paper layer toggle: flower heads render in front of the paper.
+    // (h) Blooms-over-paper: once the selected flower is on the top layer,
+    //     pressing bring-forward again puts flower heads in front of the paper.
     assert(!(await cdp.evaluate(`!!document.querySelector('.bloom-overlay-layer')`)), 'bloom overlay off by default');
-    await cdp.click(`document.querySelector('.layer-toggle')`);
-    await cdp.waitFor(`document.querySelector('.layer-toggle')?.getAttribute('aria-checked') === 'true' && !!document.querySelector('.bloom-overlay-layer')`, 8000, 'bloom overlay enabled');
+    const standaloneBlooms = await cdp.evaluate(`document.querySelectorAll('.layer-toggle, .quick-blooms-over-paper').length`);
+    assert(standaloneBlooms === 0, `standalone blooms-over-paper buttons should be removed, got ${standaloneBlooms}`);
+    await cdp.clickElement('.flower-anchor.is-interactive .flower-rotor');
+    await cdp.waitFor(`!!document.querySelector('.quick-bring-front')`, 8000, 'quick bring-forward available for blooms test');
+    for (let i = 0; i < 2; i += 1) {
+      if (await cdp.evaluate(`!!document.querySelector('.bloom-overlay-layer')`)) break;
+      await cdp.click(`document.querySelector('.quick-bring-front')`);
+      await sleep(150);
+    }
+    await cdp.waitFor(`!!document.querySelector('.bloom-overlay-layer')`, 8000, 'bloom overlay enabled by bring-forward again');
     const overlayCount = await cdp.evaluate(`document.querySelectorAll('.bloom-overlay-anchor').length`);
     assert(overlayCount === baseCount, `bloom overlay should mirror all ${baseCount} flowers, got ${overlayCount}`);
-    console.log('✓ Blooms-over-paper toggle renders flower heads one layer in front');
+    console.log('✓ Bring-forward on the top flower toggles blooms-over-paper in front');
 
     // 2. Open message modal, test AI offline generation, write a personal message, and bloom (save).
     await cdp.click(`document.querySelector('.studio-finish-btn')`);
@@ -742,11 +751,13 @@ async function main() {
     await cdp.waitFor(`!document.querySelector('.flower-anchor.is-selected')`, 8000, 'Escape clears selection');
     console.log('✓ Keyboard shortcuts rotate, delete, undo and deselect');
 
-    // Selected-flower quick controls (top-left: zoom in / zoom out / remove; top-right: rotate, layers, blooms-over-paper).
+    // Selected-flower quick controls (top-left: zoom in / zoom out / remove; top-right: rotate, layers; bring-forward again toggles blooms-over-paper).
     await cdp.clickElement('.flower-anchor.is-interactive .flower-rotor');
     await cdp.waitFor(`!!document.querySelector('.flower-anchor.is-selected') && !!document.querySelector('.flower-quick-left') && !!document.querySelector('.flower-quick-right')`, 8000, 'quick controls appear on selection');
     const quickCount = await cdp.evaluate(`document.querySelectorAll('.flower-quick-bar .icon-btn').length`);
-    assert(quickCount === 8, `expected 8 quick buttons (3 left + 5 right), got ${quickCount}`);
+    assert(quickCount === 7, `expected 7 quick buttons (3 left + 4 right), got ${quickCount}`);
+    const noStandaloneBlooms = await cdp.evaluate(`document.querySelectorAll('.layer-toggle, .quick-blooms-over-paper').length`);
+    assert(noStandaloneBlooms === 0, `standalone blooms-over-paper buttons should stay removed, got ${noStandaloneBlooms}`);
     const readScale = () => cdp.evaluate(`document.querySelectorAll('.inspector .control-label output')[0]?.textContent.trim() || ''`);
     const readAngle = () => cdp.evaluate(`document.querySelectorAll('.inspector .control-label output')[1]?.textContent.trim() || ''`);
     const readDepth = () => cdp.evaluate(`document.querySelectorAll('.inspector .control-label output')[2]?.textContent.trim() || ''`);
@@ -776,14 +787,15 @@ async function main() {
     await sleep(120);
     const depthFront = await readDepth();
     assert(depthFront.startsWith(`${stemCount} /`), `quick bring-front should move flower to front layer, got ${depthFront}`);
-    const bopBefore = await cdp.evaluate(`document.querySelector('.quick-blooms-over-paper')?.getAttribute('aria-pressed')`);
-    const bopNext = bopBefore === 'true' ? 'false' : 'true';
-    await cdp.click(`document.querySelector('.quick-blooms-over-paper')`);
-    await cdp.waitFor(`document.querySelector('.quick-blooms-over-paper')?.getAttribute('aria-pressed') === '${bopNext}'`, 8000, 'quick blooms-over-paper toggles');
-    const overlayMatches = await cdp.evaluate(`!!document.querySelector('.bloom-overlay-layer') === ${bopNext === 'true'}`);
-    assert(overlayMatches, 'quick blooms-over-paper should sync the bloom overlay layer');
-    await cdp.click(`document.querySelector('.quick-blooms-over-paper')`);
-    await cdp.waitFor(`document.querySelector('.quick-blooms-over-paper')?.getAttribute('aria-pressed') === '${bopBefore}'`, 8000, 'quick blooms-over-paper toggles back');
+    const overlayBefore = await cdp.evaluate(`!!document.querySelector('.bloom-overlay-layer')`);
+    await cdp.click(`document.querySelector('.quick-bring-front')`);
+    await sleep(150);
+    const overlayToggled = await cdp.evaluate(`!!document.querySelector('.bloom-overlay-layer')`);
+    assert(overlayToggled === !overlayBefore, 'pressing bring-forward again on the top flower should toggle blooms-over-paper');
+    await cdp.click(`document.querySelector('.quick-bring-front')`);
+    await sleep(150);
+    const overlayRestored = await cdp.evaluate(`!!document.querySelector('.bloom-overlay-layer')`);
+    assert(overlayRestored === overlayBefore, 'pressing bring-forward again should toggle blooms-over-paper back');
     await cdp.click(`document.querySelector('.quick-remove')`);
     await cdp.waitFor(`document.querySelectorAll('.flower-anchor:not(.bloom-overlay-anchor)').length === ${stemCount - 1}`, 8000, 'quick remove deletes flower');
     await cdp.pressKey('z', 2);

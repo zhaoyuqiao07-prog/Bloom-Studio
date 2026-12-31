@@ -972,7 +972,7 @@
   background: rgba(242, 199, 209, 0.55);
 }
 
-.flower-quick-bar .quick-blooms-over-paper.is-on {
+.flower-quick-bar .quick-bring-front.is-on {
   background: var(--ink);
   color: var(--warm-white);
   box-shadow: 1px 1px 0 rgba(85, 74, 77, 0.2);
@@ -1016,7 +1016,7 @@
 
 .guide-modal {
   width: min(720px, 100%);
-  max-height: calc(100dvh - 40px);
+  max-height: calc(100dvh - 40px - var(--netlify-badge-clearance));
   display: flex;
   flex-direction: column;
   border-radius: 28px;
@@ -1127,7 +1127,7 @@
 
 .preview3d-modal {
   width: min(880px, 100%);
-  max-height: calc(100dvh - 40px);
+  max-height: calc(100dvh - 40px - var(--netlify-badge-clearance));
   display: flex;
   flex-direction: column;
   border-radius: 28px;
@@ -1898,7 +1898,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 20px 20px calc(20px + var(--netlify-badge-clearance));
   overflow-y: auto;
   background: rgba(85, 74, 77, 0.34);
   -webkit-backdrop-filter: blur(10px) saturate(120%);
@@ -1908,7 +1908,7 @@
 .message-modal {
   position: relative;
   width: min(1080px, 100%);
-  max-height: calc(100dvh - 40px);
+  max-height: calc(100dvh - 40px - var(--netlify-badge-clearance));
   display: flex;
   flex-direction: column;
   border-radius: 28px;
@@ -2475,7 +2475,7 @@
 
 @media (max-width: 900px) {
   .studio-page {
-    height: 100dvh;
+    height: calc(100dvh - var(--netlify-badge-clearance));
     padding: 8px;
     gap: 7px;
     overflow: hidden;
@@ -2698,11 +2698,11 @@
 @media (max-width: 860px) {
   .modal-backdrop {
     align-items: flex-start;
-    padding: 8px;
+    padding: 8px 8px calc(8px + var(--netlify-badge-clearance));
   }
 
   .message-modal {
-    max-height: calc(100dvh - 16px);
+    max-height: calc(100dvh - 16px - var(--netlify-badge-clearance));
     border-radius: 22px;
   }
 
@@ -2822,7 +2822,7 @@
 @media (max-width: 860px) {
   .guide-modal,
   .preview3d-modal {
-    max-height: calc(100dvh - 16px);
+    max-height: calc(100dvh - 16px - var(--netlify-badge-clearance));
     border-radius: 22px;
   }
 

@@ -39,6 +39,10 @@
   --pixel-shadow: 4px 4px 0 rgba(85, 74, 77, 0.9);
   --pixel-shadow-soft: 3px 3px 0 rgba(85, 74, 77, 0.22);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Blank strip kept at the bottom of phone screens for Netlify's "Powered by Netlify" badge. */
+  --netlify-badge-reserve: 0px;
+  --netlify-badge-clearance: calc(var(--netlify-badge-reserve) + env(safe-area-inset-bottom, 0px));
 }
 
 *,
@@ -704,7 +708,7 @@ img {
 .toast-stack {
   position: fixed;
   left: 50%;
-  bottom: 26px;
+  bottom: calc(26px + var(--netlify-badge-clearance));
   transform: translateX(-50%);
   z-index: 4000;
   display: flex;
@@ -813,6 +817,22 @@ img {
    ========================================================================== */
 
 @media (max-width: 900px) {
+  :root {
+    /* Reserve one blank row at the very bottom of phone screens for Netlify's "Powered by Netlify" badge. */
+    --netlify-badge-reserve: 56px;
+  }
+
+  body {
+    padding-bottom: var(--netlify-badge-clearance);
+  }
+
+  /* Keep full-height containers inside the reserved strip so the Netlify badge never covers content. */
+  #root,
+  .page {
+    min-height: calc(100vh - var(--netlify-badge-clearance));
+    min-height: calc(100dvh - var(--netlify-badge-clearance));
+  }
+
   .site-header {
     padding: 10px 12px 0;
   }
@@ -864,6 +884,6 @@ img {
     font-size: 0.92rem;
   }
   .toast-stack {
-    bottom: 16px;
+    bottom: calc(16px + var(--netlify-badge-clearance));
   }
 }

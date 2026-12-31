@@ -448,6 +448,22 @@ export function StudioCanvas({ api, zoom, onZoomChange, draggingSpecies, onDropS
   };
 
   const selected = api.selectedFlower;
+  const selectedIsTop = selected
+    ? api.design.flowers.every((f) => f.id === selected.id || f.z <= selected.z)
+    : false;
+
+  /**
+   * Bring-forward button: first press moves the flower to the top layer;
+   * pressing again while already on top toggles "flower in front of paper".
+   */
+  const bringForwardSelected = () => {
+    if (!selected) return;
+    if (!selectedIsTop) {
+      api.reorderFlower(selected.id, 'front');
+      return;
+    }
+    api.setBloomsOverPaper(!api.design.bloomsOverPaper);
+  };
 
   return (
     <section className="canvas-column" aria-label={t('aria.flowerCanvas')}>
@@ -503,7 +519,7 @@ export function StudioCanvas({ api, zoom, onZoomChange, draggingSpecies, onDropS
                 title={t('studio.quick.zoomIn')}
                 disabled={selected.scale >= 2.4}
               >
-                <PixelIcon name="zoomIn" size={15} />
+                <PixelIcon name="plus" size={15} />
               </button>
               <button
                 type="button"
@@ -513,7 +529,7 @@ export function StudioCanvas({ api, zoom, onZoomChange, draggingSpecies, onDropS
                 title={t('studio.quick.zoomOut')}
                 disabled={selected.scale <= 0.5}
               >
-                <PixelIcon name="zoomOut" size={15} />
+                <PixelIcon name="minus" size={15} />
               </button>
               <span className="quick-divider" aria-hidden="true" />
               <button
@@ -563,23 +579,13 @@ export function StudioCanvas({ api, zoom, onZoomChange, draggingSpecies, onDropS
               </button>
               <button
                 type="button"
-                className="icon-btn icon-btn-sm quick-bring-front"
-                onClick={() => api.reorderFlower(selected.id, 'front')}
-                aria-label={t('studio.quick.bringFront')}
-                title={t('studio.quick.bringFront')}
+                className={`icon-btn icon-btn-sm quick-bring-front ${selectedIsTop && api.design.bloomsOverPaper ? 'is-on' : ''}`}
+                onClick={bringForwardSelected}
+                aria-label={selectedIsTop ? t('studio.quick.bloomsOverPaper') : t('studio.quick.bringFront')}
+                title={selectedIsTop ? t('studio.quick.bloomsOverPaper') : t('studio.quick.bringFront')}
+                aria-pressed={selectedIsTop ? api.design.bloomsOverPaper === true : undefined}
               >
                 <PixelIcon name="layersUp" size={15} />
-              </button>
-              <span className="quick-divider" aria-hidden="true" />
-              <button
-                type="button"
-                className={`icon-btn icon-btn-sm quick-blooms-over-paper ${api.design.bloomsOverPaper ? 'is-on' : ''}`}
-                onClick={() => api.setBloomsOverPaper(!api.design.bloomsOverPaper)}
-                aria-label={t('studio.quick.bloomsOverPaper')}
-                title={t('studio.quick.bloomsOverPaper')}
-                aria-pressed={api.design.bloomsOverPaper === true}
-              >
-                <PixelIcon name="flower" size={15} />
               </button>
             </div>
           </>

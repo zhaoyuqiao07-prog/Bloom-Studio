@@ -93,7 +93,7 @@ export function HomePage() {
               animate={{ opacity: 1 }}
               transition={{ duration: 0.6, delay: 0.32 }}
             >
-              {[t('home.stat1'), t('home.stat2'), t('home.stat3')].map((stat, i) => (
+              {[t('home.stat1'), t('home.stat2')].map((stat, i) => (
                 <span key={stat} className="hero-stat">
                   <span className={`stat-dot dot-${i}`} aria-hidden="true" />
                   {stat}
@@ -269,7 +269,6 @@ export function HomePage() {
                 <PixelSprite speciesId="rose" colorId="red" style={{ width: 34, height: 45 }} />
                 <PixelSprite speciesId="tulip" colorId="yellow" style={{ width: 34, height: 45 }} />
                 <PixelSprite speciesId="eucalyptus" colorId="silver" style={{ width: 34, height: 45 }} />
-                <span>{lang === 'zh' ? '深色模块 = 体素花砖，浅色模块 = 留白' : 'Dark modules = voxel flowers · light modules = open air'}</span>
               </div>
             </div>
             <div className="scan-float-tag glass-strong">

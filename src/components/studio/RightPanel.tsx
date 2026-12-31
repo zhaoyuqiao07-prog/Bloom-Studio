@@ -332,25 +332,6 @@ export function RightPanel({ api }: { api: BouquetStudioApi }) {
           </h3>
         </div>
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={design.bloomsOverPaper === true}
-          className={`layer-toggle ${design.bloomsOverPaper ? 'is-on' : ''}`}
-          onClick={() => api.setBloomsOverPaper(!design.bloomsOverPaper)}
-        >
-          <span className="layer-toggle-icon">
-            <PixelIcon name="layersUp" size={15} />
-          </span>
-          <span className="layer-toggle-text">
-            <strong>{t('studio.bloomsOverPaper')}</strong>
-            <small>{t('studio.bloomsOverPaperHint')}</small>
-          </span>
-          <span className="layer-toggle-track" aria-hidden="true">
-            <span className="layer-toggle-thumb" />
-          </span>
-        </button>
-
         <div className="sub-label">{t('studio.paper')}</div>
         <div className="paper-grid">
           {PAPERS.map((p: PaperOption) => {

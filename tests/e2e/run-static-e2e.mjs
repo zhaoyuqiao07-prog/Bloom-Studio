@@ -338,6 +338,20 @@ async function main() {
     assert(heroHow === 0, 'hero should not contain the removed #how button');
     console.log('✓ Homepage hero has no broken "See how it works" button');
 
+    // Homepage copy: no "100% scannable" stat, no dark-module caption, updated hero sub.
+    const homeCopy = await cdp.evaluate(`(() => {
+      const stats = Array.from(document.querySelectorAll('.hero-stat')).map((el) => el.textContent.trim());
+      return {
+        stats,
+        caption: document.querySelector('.scan-caption')?.textContent || '',
+        sub: document.querySelector('.hero-sub')?.textContent || '',
+      };
+    })()`);
+    assert(!homeCopy.stats.some((s) => /100%|scannable/i.test(s)), `homepage should not show a 100% scannable stat: ${JSON.stringify(homeCopy.stats)}`);
+    assert(!/dark module|深色模块/i.test(homeCopy.caption), `homepage QR caption should be removed: ${JSON.stringify(homeCopy.caption)}`);
+    assert(/becomes a QR code/i.test(homeCopy.sub) && /3D pixel bouquet/i.test(homeCopy.sub), `homepage hero sub should use the new copy: ${homeCopy.sub}`);
+    console.log('✓ Homepage copy updated (no 100% stat, no QR caption, new hero sub)');
+
     // 2. Studio loads with 35 species and starter bouquet.
     await cdp.send('Page.navigate', { url: `${base}/#/studio` });
     await cdp.waitFor(`document.querySelectorAll('.flower-card').length === 35`, 45000, '35 flower cards');
@@ -353,6 +367,13 @@ async function main() {
       /change flowers/i.test(guideInfo.text) && /wrapping paper/i.test(guideInfo.text) && /ribbon/i.test(guideInfo.text),
       'en guide should cover flowers / paper / ribbon',
     );
+    assert(
+      /rotate the selected flower left or right/i.test(guideInfo.text) &&
+        /send the flower back one layer or bring it forward/i.test(guideInfo.text) &&
+        /top layer/i.test(guideInfo.text) &&
+        /flower heads float in front of the wrapping paper/i.test(guideInfo.text),
+      'en guide should describe rotate, layer and bring-forward-again blooms-in-front behaviour',
+    );
     await cdp.click(`document.querySelector('.guide-start')`);
     await cdp.waitFor(`!document.querySelector('.guide-modal')`, 6000, 'guide dismissed');
     // Top-right guide button reopens it; close again.
@@ -367,6 +388,16 @@ async function main() {
     await cdp.waitFor(`!!document.querySelector('.guide-modal')`, 6000, 'guide reopened in zh');
     const zhGuideText = await cdp.evaluate(`document.querySelector('.guide-modal')?.textContent || ''`);
     assert(zhGuideText.includes('换花') && zhGuideText.includes('换包装纸') && zhGuideText.includes('换丝带'), 'zh guide should cover 换花 / 换包装纸 / 换丝带');
+    assert(
+      zhGuideText.includes('向左旋转') &&
+        zhGuideText.includes('向右旋转') &&
+        zhGuideText.includes('后移一层') &&
+        zhGuideText.includes('前移一层') &&
+        zhGuideText.includes('最上层') &&
+        zhGuideText.includes('花头') &&
+        zhGuideText.includes('包装纸前面'),
+      'zh guide should describe rotate, layer and bring-forward-again blooms-in-front behaviour',
+    );
     await cdp.click(`document.querySelector('.guide-modal .modal-close')`);
     await cdp.waitFor(`!document.querySelector('.guide-modal')`, 6000, 'zh guide closed');
     await cdp.click(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'EN')`);
@@ -382,7 +413,7 @@ async function main() {
     assert(stemCount >= 7, `starter bouquet should have stems, got ${stemCount}`);
     console.log(`✓ Studio has 35 species, starter bouquet has ${stemCount} flowers`);
 
-    // Edit: add a flower, change size / paper / ribbon / blooms-over-paper.
+    // Edit: add a flower, change size / paper / ribbon.
     await cdp.click(`document.querySelectorAll('.flower-card-btn')[0]`);
     await cdp.waitFor(`document.querySelectorAll('.flower-anchor').length === ${stemCount + 1}`, 10000, 'flower added');
     await cdp.click(`document.querySelectorAll('.size-card')[2]`); // grand
@@ -391,9 +422,11 @@ async function main() {
     await cdp.waitFor(`document.querySelectorAll('.paper-option')[1].classList.contains('is-active')`, 8000, 'ivory paper');
     await cdp.click(`document.querySelectorAll('.ribbon-option')[1]`); // silk
     await cdp.waitFor(`document.querySelectorAll('.ribbon-option')[1].classList.contains('is-active')`, 8000, 'silk ribbon');
-    await cdp.click(`document.querySelector('.layer-toggle')`);
-    await cdp.waitFor(`document.querySelector('.layer-toggle')?.getAttribute('aria-checked') === 'true'`, 8000, 'blooms-over-paper on');
-    console.log('✓ Studio edits applied (add flower, grand/ivory/silk, blooms-over-paper)');
+    const standaloneBloomsButtons = await cdp.evaluate(
+      `document.querySelectorAll('.layer-toggle, .quick-blooms-over-paper').length`,
+    );
+    assert(standaloneBloomsButtons === 0, `standalone blooms-over-paper buttons should be removed, got ${standaloneBloomsButtons}`);
+    console.log('✓ Studio edits applied (add flower, grand/ivory/silk)');
 
     // 2c. Selected-flower quick controls appear at the canvas corners without opening another panel.
     const quickInfo = await cdp.evaluate(`(() => {
@@ -405,7 +438,7 @@ async function main() {
         total: document.querySelectorAll('.flower-quick-bar .icon-btn').length,
       };
     })()`);
-    assert(quickInfo.left === 3 && quickInfo.right === 5, `quick controls should be 3 left + 5 right, got ${JSON.stringify(quickInfo)}`);
+    assert(quickInfo.left === 3 && quickInfo.right === 4, `quick controls should be 3 left + 4 right, got ${JSON.stringify(quickInfo)}`);
     const readQuickState = () =>
       cdp.evaluate(`(() => {
         const outs = Array.from(document.querySelectorAll('.inspector .control-label output')).map((o) => o.textContent.trim());
@@ -436,11 +469,20 @@ async function main() {
     await sleep(120);
     const q6 = await readQuickState();
     assert(q6.depth.startsWith(`${stemCount + 1} /`), `quick bring-front should move flower to front layer, got ${q6.depth}`);
-    await cdp.click(`document.querySelector('.quick-blooms-over-paper')`);
-    await cdp.waitFor(`document.querySelector('.quick-blooms-over-paper')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.bloom-overlay-layer')`, 8000, 'quick blooms-over-paper off');
-    await cdp.click(`document.querySelector('.quick-blooms-over-paper')`);
-    await cdp.waitFor(`document.querySelector('.quick-blooms-over-paper')?.getAttribute('aria-pressed') === 'true' && !!document.querySelector('.bloom-overlay-layer')`, 8000, 'quick blooms-over-paper on');
-    console.log('✓ Selected-flower quick controls zoom, rotate, reorder and toggle blooms-over-paper in place');
+    // Already on the top layer: pressing bring-forward once more toggles "blooms in front of paper".
+    await cdp.click(`document.querySelector('.quick-bring-front')`);
+    await cdp.waitFor(
+      `!!document.querySelector('.bloom-overlay-layer') && document.querySelector('.quick-bring-front')?.getAttribute('aria-pressed') === 'true'`,
+      8000,
+      'bring-forward again enables blooms-over-paper',
+    );
+    await cdp.click(`document.querySelector('.quick-bring-front')`);
+    await cdp.waitFor(
+      `!document.querySelector('.bloom-overlay-layer') && document.querySelector('.quick-bring-front')?.getAttribute('aria-pressed') === 'false'`,
+      8000,
+      'bring-forward again disables blooms-over-paper',
+    );
+    console.log('✓ Selected-flower quick controls zoom, rotate, reorder and toggle blooms-over-paper via bring-forward');
 
     // Desktop trackpad two-finger horizontal swipe (wheel deltaX) rotates the selected flower.
     const readDesktopRotation = () =>
@@ -615,6 +657,19 @@ async function main() {
     await cdp.waitFor(`document.querySelectorAll('.flower-card').length === 35`, 45000, 'mobile studio');
     await dismissGuideIfOpen(cdp);
     await sleep(600);
+
+    // Bottom blank row reserved for Netlify's "Powered by Netlify" badge on phone screens.
+    const mobileReserve = await cdp.evaluate(`(() => {
+      const bodyPad = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
+      const page = document.querySelector('.studio-page')?.getBoundingClientRect();
+      return { bodyPad, pageBottom: page ? page.bottom : null, innerHeight: window.innerHeight };
+    })()`);
+    assert(
+      mobileReserve.bodyPad >= 50 && mobileReserve.pageBottom !== null && mobileReserve.pageBottom <= mobileReserve.innerHeight - 50,
+      `mobile layout should reserve a bottom row for the Netlify badge: ${JSON.stringify(mobileReserve)}`,
+    );
+    console.log(`✓ Mobile layout reserves ${mobileReserve.bodyPad}px at the bottom for the Netlify badge`);
+
     // Mobile top bar shows the compact finish label so it never truncates on a phone.
     const mobileFinish = await cdp.evaluate(`(() => {
       const btn = document.querySelector('.studio-finish-btn');
@@ -649,7 +704,7 @@ async function main() {
       };
     })()`);
     assert(
-      mobileQuick.count === 2 && mobileQuick.buttons === 8 && mobileQuick.inViewport,
+      mobileQuick.count === 2 && mobileQuick.buttons === 7 && mobileQuick.inViewport,
       `mobile quick controls should appear on the canvas within the viewport: ${JSON.stringify(mobileQuick)}`,
     );
     console.log('✓ Mobile selected-flower quick controls appear on the canvas without switching panels');

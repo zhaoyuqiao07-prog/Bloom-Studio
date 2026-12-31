@@ -35,7 +35,13 @@ export function GuideModal({ open, onClose }: GuideModalProps) {
     {
       title: t('studio.guide.sectionControls'),
       icon: 'flower',
-      lines: [t('studio.guide.controlsIntro'), t('studio.guide.quickTopLeft'), t('studio.guide.quickTopRight')],
+      lines: [
+        t('studio.guide.controlsIntro'),
+        t('studio.guide.quickTopLeft'),
+        t('studio.guide.quickRotate'),
+        t('studio.guide.quickLayers'),
+        t('studio.guide.quickBlooms'),
+      ],
     },
     {
       title: t('studio.guide.sectionDesktop'),
